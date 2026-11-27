@@ -18,13 +18,13 @@ import {
 	type Overlay,
 	type OverlaysState,
 } from "./types.ts"
-import {NameInput, SidebarButton, type SidebarToggle} from "./workspaces.tsx"
+import {NameInput} from "./workspaces.tsx"
 
 /**
- * The bar above the card, flat on the page: the sidebar's button, the
- * workspace's name, then the version unit (what's checked out, and the next
- * thing to do with it), then, at its end, the buttons that unfold the
- * history and the comments beside the card.
+ * The bar above the card, flat on the page: the workspace's name, then the
+ * version unit (what's checked out, and the next thing to do with it), then,
+ * at its end, the buttons that unfold the history and the comments beside
+ * the card.
  */
 export function WorkspaceHeader(props: {
 	name: string
@@ -32,8 +32,6 @@ export function WorkspaceHeader(props: {
 	comparison: Comparison
 	/** inside the compare provider, where requests go from */
 	element: HTMLElement
-	/** the workspace list, shown or hidden from the bar's start */
-	sidebar: SidebarToggle
 	/** the history and the comments, beside the card */
 	panels: SidePanels
 	/** what the members are called, for points in the history */
@@ -57,7 +55,6 @@ export function WorkspaceHeader(props: {
 
 	return (
 		<header class="projects__topbar">
-			<SidebarButton sidebar={props.sidebar} />
 			<h1 class="projects__workspace-title">{props.name}</h1>
 			{/* the unit once the project is in: not a lone "Main" over an empty card */}
 			<Show when={loaded()}>

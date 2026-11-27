@@ -1,5 +1,4 @@
 import type {AutomergeUrl} from "@automerge/automerge-repo/slim"
-import {SidebarButton, type SidebarToggle} from "./workspaces.tsx"
 
 /** where the site keeps the account's url: `accountKey` in src/main.ts */
 const ACCOUNT_KEY = "gaiosAccountUrl"
@@ -11,13 +10,10 @@ const ACCOUNT_KEY = "gaiosAccountUrl"
  */
 export function AccountPage(props: {
 	url: AutomergeUrl
-	/** the sidebar, shown or hidden from the card header */
-	sidebar: SidebarToggle
 }) {
 	return (
 		<div class="projects__card">
 			<header class="projects__card-header">
-				<SidebarButton sidebar={props.sidebar} />
 				<h1 class="projects__workspace-title">Account</h1>
 			</header>
 			<patchwork-view

@@ -89,7 +89,13 @@ function Frame(props: {
 				docUrl={props.account.url}>
 				<patchwork-view component="patchwork-worker-provider">
 					<div class="projects">
-						<Show when={sidebar()}>
+						<Show
+							when={sidebar()}
+							fallback={
+								<div class="projects__rail">
+									<SidebarButton sidebar={sidebarToggle} />
+								</div>
+							}>
 							<WorkspaceList
 								recents={recents}
 								repo={repo}
@@ -99,24 +105,19 @@ function Frame(props: {
 								packages={navigation.packages}
 								account={navigation.account}
 								page={navigation.route().page}
+								sidebar={sidebarToggle}
 							/>
 						</Show>
 						<Show when={navigation.route().page === "home"}>
 							<div class="projects__card projects__card--empty">
-								<header class="projects__card-header">
-									<SidebarButton sidebar={sidebarToggle} />
-								</header>
 								<p class="projects__empty">Open a workspace, or make a new one.</p>
 							</div>
 						</Show>
 						<Show when={navigation.route().page === "account"}>
-							<AccountPage url={props.account.url} sidebar={sidebarToggle} />
+							<AccountPage url={props.account.url} />
 						</Show>
 						<Show when={navigation.route().page === "packages"}>
-							<PackagesPage
-								url={account()?.moduleSettingsUrl}
-								sidebar={sidebarToggle}
-							/>
+							<PackagesPage url={account()?.moduleSettingsUrl} />
 						</Show>
 						<Show when={navigation.scope()} keyed>
 							{scope => (
@@ -129,7 +130,6 @@ function Frame(props: {
 												siteTitle={props.siteTitle}
 												focus={navigation.focus}
 												compare={navigation.compare}
-												sidebar={sidebarToggle}
 											/>
 										)}
 									</Show>

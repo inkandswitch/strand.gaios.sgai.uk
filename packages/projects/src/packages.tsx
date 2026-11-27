@@ -1,6 +1,5 @@
 import type {AutomergeUrl} from "@automerge/automerge-repo/slim"
 import {Show} from "solid-js"
-import {SidebarButton, type SidebarToggle} from "./workspaces.tsx"
 
 /**
  * The account's packages, through the `packages` tool: what's installed,
@@ -9,13 +8,10 @@ import {SidebarButton, type SidebarToggle} from "./workspaces.tsx"
 export function PackagesPage(props: {
 	/** the account's module settings, where its packages are listed */
 	url: AutomergeUrl | undefined
-	/** the sidebar, shown or hidden from the card header */
-	sidebar: SidebarToggle
 }) {
 	return (
 		<div class="projects__card">
 			<header class="projects__card-header">
-				<SidebarButton sidebar={props.sidebar} />
 				<h1 class="projects__workspace-title">Packages</h1>
 			</header>
 			<Show

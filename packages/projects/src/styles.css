@@ -151,8 +151,19 @@
 .projects__workspaces-header {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
+	gap: var(--projects-space-xs);
 	margin-bottom: var(--projects-space-xs);
+}
+
+.projects__workspaces-header .projects__label {
+	flex: 1;
+	padding-left: 0;
+}
+
+/* the sidebar hidden: only its button, where it was, in the top left corner */
+.projects__rail {
+	flex: none;
+	padding: var(--projects-space-xs) 0 0 var(--projects-space-xs);
 }
 
 /* what's pinned, then the rest by when each was first opened */

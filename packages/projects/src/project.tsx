@@ -18,7 +18,6 @@ import {
 import {Provider} from "./provider.tsx"
 import {FOLDER_TOOL} from "./tool-ids.ts"
 import {provideWorkspace} from "./workspace.ts"
-import type {SidebarToggle} from "./workspaces.tsx"
 import {useOverlayState} from "./overlay-state.ts"
 import {HistoryPanel, useMemberNames} from "./history.tsx"
 import {covered} from "./members.ts"
@@ -42,8 +41,6 @@ export function ProjectView(props: {
 	siteTitle: string
 	focus(panel: ProjectRoute | undefined): void
 	compare(overlay: Overlay | undefined, at?: At): void
-	/** the sidebar, shown or hidden from the card header */
-	sidebar: SidebarToggle
 }) {
 	const docUrl = () => props.route.resolved.docUrl
 	const folder = () => props.route.resolved.root === "folder"
@@ -152,7 +149,6 @@ export function ProjectView(props: {
 									overlays={state.overlays()!}
 									comparison={state.comparison()}
 									element={at()}
-									sidebar={props.sidebar}
 									panels={panels}
 									names={names}
 									compare={workspaceCompare}

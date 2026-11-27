@@ -38,6 +38,8 @@ export function WorkspaceList(props: {
 	account(): void
 	/** the page shown, to mark its button */
 	page: string
+	/** the list itself, hidden from the button before its name */
+	sidebar: SidebarToggle
 }) {
 	const list = useDoc(props.recents)
 	const groups = () =>
@@ -73,6 +75,7 @@ export function WorkspaceList(props: {
 	return (
 		<aside class="projects__workspaces" aria-label="GAIOS">
 			<header class="projects__workspaces-header">
+				<SidebarButton sidebar={props.sidebar} />
 				<h2 class="projects__label">GAIOS</h2>
 				<NewMenu pick={pick} />
 			</header>
@@ -303,8 +306,9 @@ function PlusIcon() {
 export type SidebarToggle = {open: boolean; toggle(): void}
 
 /**
- * Shows or hides the sidebar, from the start of a card's header: it stays
- * there either way, so it doesn't move about.
+ * Shows or hides the sidebar, from the page's top left corner: before the
+ * sidebar's name while it's open, on its own while it's hidden, so it
+ * doesn't move about.
  */
 export function SidebarButton(props: {sidebar: SidebarToggle}) {
 	return (
