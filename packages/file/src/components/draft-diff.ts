@@ -506,8 +506,13 @@ function followAlone(
 			// Starting to compare, or folding what's unchanged away or back,
 			// the file shows from its very top.
 			if (!shape || !reshaped) return
+			// Only when the editor scrolls itself: drawn whole, as tall as its
+			// text (in a folder's review), scrolling it into view would scroll
+			// what it's in instead.
+			const scroller = view.scrollDOM
+			if (scroller.scrollHeight <= scroller.clientHeight) return
 			view.dispatch({effects: EditorView.scrollIntoView(0, {y: "start"})})
-			view.scrollDOM.scrollTop = 0
+			scroller.scrollTop = 0
 		}),
 	)
 }

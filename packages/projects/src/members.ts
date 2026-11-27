@@ -8,8 +8,18 @@ import type {At, HistoryEntry, Member, OverlaysState} from "./types.ts"
  * are told apart by document, since a url may carry heads.
  */
 
+// Parsing checks the url's checksum, which is slow for how often this is
+// asked (a review asks thousands of times), so each url is parsed once.
+const documents = new Map<string, string>()
+
 export function documentOf(url: AutomergeUrl): string {
-	return parseAutomergeUrl(url).documentId
+	let id = documents.get(url)
+	if (id === undefined) {
+		if (documents.size > 50_000) documents.clear()
+		id = parseAutomergeUrl(url).documentId
+		documents.set(url, id)
+	}
+	return id
 }
 
 /** Each member's parent, by document. */

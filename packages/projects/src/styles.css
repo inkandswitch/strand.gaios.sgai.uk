@@ -1253,7 +1253,19 @@ button.projects__token:popover-open {
 .projects__review-body {
 	display: flex;
 	flex-direction: column;
-	min-height: 0;
+}
+
+/* drawn whole, as tall as the document, so only the review scrolls */
+.projects__review-body .projects__compare {
+	flex: none;
+	grid-template-rows: auto;
+}
+
+.projects__review-body .projects__compare-slot,
+.projects__review-body .projects__document {
+	flex: none;
+	min-height: auto;
+	overflow: visible;
 }
 
 .projects__review-missing {

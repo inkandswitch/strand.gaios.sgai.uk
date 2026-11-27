@@ -35,11 +35,23 @@ import {
 } from "./panel.tsx"
 import type {OverlaysState} from "./types.ts"
 
-/** How tall a document under review is drawn, to begin with. */
-const SECTION_HEIGHT = "24rem"
+/**
+ * How much room a document under review takes before it's first drawn. Once
+ * it is, it's as tall as it is: the review scrolls, not each document.
+ */
+const SECTION_HEIGHT = 384
 
 /** How far outside the view a document under review starts to be drawn. */
-const NEAR = "600px 0px"
+const NEAR = "800px 0px"
+
+/** How far outside the view it has to go before it's put away again. */
+const FAR = "3000px 0px"
+
+/**
+ * How long it has to stay near the view to be drawn, so scrolling quickly
+ * past, or a layout that hasn't settled yet, doesn't draw everything.
+ */
+const LINGER = 150
 
 type FolderPanelProps = {
 	url: AutomergeUrl
@@ -323,7 +335,10 @@ function Review(props: FolderPanelProps & {comparing: Comparing}) {
 /**
  * One document under review: a header with the arrow that folds it away,
  * its name, its folder when that's below the one reviewed, and its compare
- * controls; under it, the document compared, drawn once it's near the view.
+ * controls; under it, the document compared, drawn only while it's near the
+ * view. Put away, or not drawn yet, it keeps the room it last took, so the
+ * review doesn't jump, and drawing one doesn't pull the next ones in before
+ * it has a height of its own.
  */
 function ReviewSection(props: {
 	section: Section
@@ -340,22 +355,47 @@ function ReviewSection(props: {
 	const [folded, setFolded] = createSignal(false)
 	const [near, setNear] = createSignal(false)
 	const [tool, setTool] = createSignal<string>()
+	// The room it took when last drawn; kept while it's put away.
+	const [room, setRoom] = createSignal(SECTION_HEIGHT)
+	// Drawn, and its view has mounted: from then on it's as tall as it is.
+	const settled = () => near() && tool() !== undefined
 	const name = () => props.section.steps.at(-1)?.name || "Untitled"
 	const folder = () => {
 		const above = props.section.steps.slice(0, -1).map(step => step.name)
 		return above.length ? `${above.join("/")}/` : ""
 	}
 	const watch = (element: HTMLElement) => {
-		const observer = new IntersectionObserver(
+		let inView = false
+		let wait: ReturnType<typeof setTimeout> | undefined
+		const draw = new IntersectionObserver(
 			seen => {
-				if (!seen.some(each => each.isIntersecting)) return
-				setNear(true)
-				observer.disconnect()
+				inView = seen.at(-1)!.isIntersecting
+				clearTimeout(wait)
+				if (inView) wait = setTimeout(() => inView && setNear(true), LINGER)
 			},
 			{root: props.root, rootMargin: NEAR}
 		)
-		observer.observe(element)
-		onCleanup(() => observer.disconnect())
+		const putAway = new IntersectionObserver(
+			seen => {
+				if (seen.every(each => !each.isIntersecting)) {
+					setNear(false)
+					setTool(undefined)
+				}
+			},
+			{root: props.root, rootMargin: FAR}
+		)
+		const measure = new ResizeObserver(() => {
+			if (untrack(settled)) setRoom(element.offsetHeight)
+		})
+		draw.observe(element)
+		putAway.observe(element)
+		measure.observe(element)
+		onCleanup(() => {
+			clearTimeout(wait)
+			draw.disconnect()
+			putAway.disconnect()
+			measure.disconnect()
+		})
 	}
 	return (
 		<section class="projects__review-section" aria-label={name()}>
@@ -402,7 +442,10 @@ function ReviewSection(props: {
 					when={props.state}
 					fallback={<p class="projects__review-missing">Only in {props.comparing.names.b}</p>}>
 					{state => (
-						<div ref={watch} class="projects__review-body" style={{height: SECTION_HEIGHT}}>
+						<div
+							ref={watch}
+							class="projects__review-body"
+							style={{"min-height": settled() ? undefined : `${room()}px`}}>
 							<Show when={near()}>
 								<Compared
 									url={props.section.url}
