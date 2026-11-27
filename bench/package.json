@@ -1,0 +1,9 @@
+{
+	"name": "strand-bench",
+	"private": true,
+	"type": "module",
+	"description": "Performance benchmarks for strand: Playwright driving Google Chrome against a production build.",
+	"devDependencies": {
+		"playwright-core": "1.59.1"
+	}
+}
