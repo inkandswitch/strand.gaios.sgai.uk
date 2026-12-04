@@ -1,0 +1,194 @@
+diff --git a/dist/cjs/fullfat_base64.cjs b/dist/cjs/fullfat_base64.cjs
+index c378c04b5c7385d4fae81fff8588f5c2af2c0ec9..041981f6eaa2b1bf4d633848085b4bee159683fe 100644
+--- a/dist/cjs/fullfat_base64.cjs
++++ b/dist/cjs/fullfat_base64.cjs
+@@ -4347,8 +4347,10 @@ function progressDocument(doc, source, heads, callback) {
+       callback(patches, { before: doc, after: nextDoc, source });
+     }
+     const newState = _state(nextDoc);
++    // The heads before this change are `heads`: `doc` is the live document,
++    // so its state has no heads of its own and diff() never hit this cache.
+     newState.mostRecentPatch = {
+-      before: _state(doc).heads,
++      before: heads,
+       after: newState.handle.getHeads(),
+       patches
+     };
+@@ -4726,10 +4728,13 @@ function saveSince(doc, heads) {
+ }
+ function hasHeads(doc, heads) {
+   const state = _state(doc);
++  // Look up each head's metadata instead of rebuilding and hashing the
++  // whole change with getChangeByHash. A change that is queued but not
++  // applied has no metadata, so it counts as missing, as before.
+   for (const hash of heads) {
+-    if (!state.handle.getChangeByHash(hash)) {
+-      return false;
+-    }
++      if (!state.handle.getChangeMetaByHash(hash)) {
++          return false;
++      }
+   }
+   return true;
+ }
+diff --git a/dist/cjs/fullfat_node.cjs b/dist/cjs/fullfat_node.cjs
+index d783a158a0151affdcca6308d1cba2e7dc2206d9..4418e53864ba1b1615f3499a9a4ae630aed66140 100644
+--- a/dist/cjs/fullfat_node.cjs
++++ b/dist/cjs/fullfat_node.cjs
+@@ -6996,8 +6996,10 @@ function progressDocument(doc, source, heads, callback) {
+       callback(patches, { before: doc, after: nextDoc, source });
+     }
+     const newState = _state(nextDoc);
++    // The heads before this change are `heads`: `doc` is the live document,
++    // so its state has no heads of its own and diff() never hit this cache.
+     newState.mostRecentPatch = {
+-      before: _state(doc).heads,
++      before: heads,
+       after: newState.handle.getHeads(),
+       patches
+     };
+@@ -7375,10 +7377,13 @@ function saveSince(doc, heads) {
+ }
+ function hasHeads(doc, heads) {
+   const state = _state(doc);
++  // Look up each head's metadata instead of rebuilding and hashing the
++  // whole change with getChangeByHash. A change that is queued but not
++  // applied has no metadata, so it counts as missing, as before.
+   for (const hash of heads) {
+-    if (!state.handle.getChangeByHash(hash)) {
+-      return false;
+-    }
++      if (!state.handle.getChangeMetaByHash(hash)) {
++          return false;
++      }
+   }
+   return true;
+ }
+diff --git a/dist/cjs/iife.cjs b/dist/cjs/iife.cjs
+index dc725d17d0ce1cb2c77b94a38e2fb43a9df32204..09a27c0508bc74bce10e11edc48159eeac9e5b53 100644
+--- a/dist/cjs/iife.cjs
++++ b/dist/cjs/iife.cjs
+@@ -4334,8 +4334,10 @@ function progressDocument(doc, source, heads, callback) {
+       callback(patches, { before: doc, after: nextDoc, source });
+     }
+     const newState = _state(nextDoc);
++    // The heads before this change are `heads`: `doc` is the live document,
++    // so its state has no heads of its own and diff() never hit this cache.
+     newState.mostRecentPatch = {
+-      before: _state(doc).heads,
++      before: heads,
+       after: newState.handle.getHeads(),
+       patches
+     };
+@@ -4713,10 +4715,13 @@ function saveSince(doc, heads) {
+ }
+ function hasHeads(doc, heads) {
+   const state = _state(doc);
++  // Look up each head's metadata instead of rebuilding and hashing the
++  // whole change with getChangeByHash. A change that is queued but not
++  // applied has no metadata, so it counts as missing, as before.
+   for (const hash of heads) {
+-    if (!state.handle.getChangeByHash(hash)) {
+-      return false;
+-    }
++      if (!state.handle.getChangeMetaByHash(hash)) {
++          return false;
++      }
+   }
+   return true;
+ }
+diff --git a/dist/cjs/slim.cjs b/dist/cjs/slim.cjs
+index 6c6b4718f708c9ae3a1999371f93d3fdf8cc357a..adb5c6fb370cfba344c7444de6d3e5ff59c96c93 100644
+--- a/dist/cjs/slim.cjs
++++ b/dist/cjs/slim.cjs
+@@ -4318,8 +4318,10 @@ function progressDocument(doc, source, heads, callback) {
+       callback(patches, { before: doc, after: nextDoc, source });
+     }
+     const newState = _state(nextDoc);
++    // The heads before this change are `heads`: `doc` is the live document,
++    // so its state has no heads of its own and diff() never hit this cache.
+     newState.mostRecentPatch = {
+-      before: _state(doc).heads,
++      before: heads,
+       after: newState.handle.getHeads(),
+       patches
+     };
+@@ -4697,10 +4699,13 @@ function saveSince(doc, heads) {
+ }
+ function hasHeads(doc, heads) {
+   const state = _state(doc);
++  // Look up each head's metadata instead of rebuilding and hashing the
++  // whole change with getChangeByHash. A change that is queued but not
++  // applied has no metadata, so it counts as missing, as before.
+   for (const hash of heads) {
+-    if (!state.handle.getChangeByHash(hash)) {
+-      return false;
+-    }
++      if (!state.handle.getChangeMetaByHash(hash)) {
++          return false;
++      }
+   }
+   return true;
+ }
+diff --git a/dist/iife/iife.js b/dist/iife/iife.js
+index 948bc99a578d2a57842e08387dd988483435d53b..9328e6be0550a81e4417bc5f436f83c3e0917555 100644
+--- a/dist/iife/iife.js
++++ b/dist/iife/iife.js
+@@ -4335,8 +4335,10 @@ ${val.stack}`;
+         callback(patches, { before: doc, after: nextDoc, source });
+       }
+       const newState = _state(nextDoc);
++      // The heads before this change are `heads`: `doc` is the live document,
++      // so its state has no heads of its own and diff() never hit this cache.
+       newState.mostRecentPatch = {
+-        before: _state(doc).heads,
++        before: heads,
+         after: newState.handle.getHeads(),
+         patches
+       };
+@@ -4714,10 +4716,13 @@ ${val.stack}`;
+   }
+   function hasHeads(doc, heads) {
+     const state = _state(doc);
++    // Look up each head's metadata instead of rebuilding and hashing the
++    // whole change with getChangeByHash. A change that is queued but not
++    // applied has no metadata, so it counts as missing, as before.
+     for (const hash of heads) {
+-      if (!state.handle.getChangeByHash(hash)) {
+-        return false;
+-      }
++        if (!state.handle.getChangeMetaByHash(hash)) {
++            return false;
++        }
+     }
+     return true;
+   }
+diff --git a/dist/mjs/implementation.js b/dist/mjs/implementation.js
+index 3af0d6e062ea5919723fc0379860aca3e251733b..e85114163e2019450f8968ab0e50b9f1206daa0f 100644
+--- a/dist/mjs/implementation.js
++++ b/dist/mjs/implementation.js
+@@ -383,8 +383,10 @@ function progressDocument(doc, source, heads, callback) {
+             callback(patches, { before: doc, after: nextDoc, source });
+         }
+         const newState = _state(nextDoc);
++        // The heads before this change are `heads`: `doc` is the live document,
++        // so its state has no heads of its own and diff() never hit this cache.
+         newState.mostRecentPatch = {
+-            before: _state(doc).heads,
++            before: heads,
+             after: newState.handle.getHeads(),
+             patches,
+         };
+@@ -1029,8 +1031,11 @@ export function saveSince(doc, heads) {
+  */
+ export function hasHeads(doc, heads) {
+     const state = _state(doc);
++    // Look up each head's metadata instead of rebuilding and hashing the
++    // whole change with getChangeByHash. A change that is queued but not
++    // applied has no metadata, so it counts as missing, as before.
+     for (const hash of heads) {
+-        if (!state.handle.getChangeByHash(hash)) {
++        if (!state.handle.getChangeMetaByHash(hash)) {
+             return false;
+         }
+     }

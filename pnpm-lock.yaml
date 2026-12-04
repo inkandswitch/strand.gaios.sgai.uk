@@ -7,6 +7,10 @@ settings:
 overrides:
   '@automerge/automerge': 3.5.0
 
+patchedDependencies:
+  '@automerge/automerge@3.5.0': d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f
+  '@chee/automerge-repo@2.6.0-rabbit.1': f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155
+
 importers:
 
   .:
@@ -1076,7 +1080,7 @@ snapshots:
 
   '@automerge/automerge-repo@2.6.0-subduction.48':
     dependencies:
-      '@automerge/automerge': 3.5.0
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
       '@automerge/automerge-subduction': 0.16.1
       bs58check: 4.0.0
       cbor-x: 1.6.9
@@ -1094,7 +1098,7 @@ snapshots:
 
   '@automerge/automerge-repo@2.6.0-subduction.49':
     dependencies:
-      '@automerge/automerge': 3.5.0
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
       '@automerge/automerge-subduction': 0.20.1
       bs58check: 4.0.0
       cbor-x: 1.6.9
@@ -1116,7 +1120,7 @@ snapshots:
 
   '@automerge/automerge-subduction@0.21.0': {}
 
-  '@automerge/automerge@3.5.0': {}
+  '@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)': {}
 
   '@automerge/vanillajs@2.6.0-subduction.48':
     dependencies:
@@ -1150,7 +1154,7 @@ snapshots:
 
   '@chee/automerge-repo-network-broadcastchannel@2.6.0-rabbit.1':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -1158,7 +1162,7 @@ snapshots:
 
   '@chee/automerge-repo-network-messagechannel@2.6.0-rabbit.1':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       eventemitter3: 5.0.4
     transitivePeerDependencies:
       - bufferutil
@@ -1167,7 +1171,7 @@ snapshots:
 
   '@chee/automerge-repo-network-websocket@2.6.0-rabbit.1':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       cbor-x: 1.6.9
       debug: 4.4.3
       eventemitter3: 5.0.4
@@ -1179,15 +1183,15 @@ snapshots:
 
   '@chee/automerge-repo-storage-indexeddb@2.6.0-rabbit.1':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
 
-  '@chee/automerge-repo@2.6.0-rabbit.1':
+  '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)':
     dependencies:
-      '@automerge/automerge': 3.5.0
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
       '@automerge/automerge-subduction': 0.21.0
       bs58check: 4.0.0
       cbor-x: 1.6.9
@@ -1205,7 +1209,7 @@ snapshots:
 
   '@chee/automerge-vanillajs@2.6.0-rabbit.1':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       '@automerge/automerge-repo-network-broadcastchannel': '@chee/automerge-repo-network-broadcastchannel@2.6.0-rabbit.1'
       '@automerge/automerge-repo-network-messagechannel': '@chee/automerge-repo-network-messagechannel@2.6.0-rabbit.1'
       '@automerge/automerge-repo-network-websocket': '@chee/automerge-repo-network-websocket@2.6.0-rabbit.1'
@@ -1444,7 +1448,7 @@ snapshots:
   '@img/sharp-win32-x64@0.35.5':
     optional: true
 
-  '@inkandswitch/patchwork-bootloader@0.9.9(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@chee/automerge-vanillajs@2.6.0-rabbit.1)':
+  '@inkandswitch/patchwork-bootloader@0.9.9(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@chee/automerge-vanillajs@2.6.0-rabbit.1)':
     dependencies:
       '@automerge/automerge-repo-network-broadcastchannel': '@chee/automerge-repo-network-broadcastchannel@2.6.0-rabbit.1'
       '@automerge/automerge-repo-network-messagechannel': '@chee/automerge-repo-network-messagechannel@2.6.0-rabbit.1'
@@ -1455,10 +1459,10 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
       '@codemirror/view': 6.43.15
-      '@inkandswitch/patchwork-elements': 6.2.3(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))(@inkandswitch/patchwork-plugins@1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)))(@inkandswitch/patchwork-providers@0.5.5(@chee/automerge-repo@2.6.0-rabbit.1))(solid-js@1.9.20)
-      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)
-      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))
-      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1)
+      '@inkandswitch/patchwork-elements': 6.2.3(b2120e441f3cd5c711fc3a2084fb81b5)
+      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
+      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)))
+      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
       '@keyhive/keyhive': 0.6.0
       '@types/debug': 4.1.13
       debug: 4.4.3
@@ -1467,8 +1471,8 @@ snapshots:
       solid-js: 1.9.20
       tinyargs: 0.1.4
     optionalDependencies:
-      '@automerge/automerge': 3.5.0
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       '@automerge/automerge-repo-keyhive': 0.8.0-alpha.1(ws@8.23.0)
       '@automerge/vanillajs': '@chee/automerge-vanillajs@2.6.0-rabbit.1'
     transitivePeerDependencies:
@@ -1482,13 +1486,13 @@ snapshots:
     dependencies:
       '@playwright/test': 1.59.1
 
-  '@inkandswitch/patchwork-elements@6.2.3(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))(@inkandswitch/patchwork-plugins@1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)))(@inkandswitch/patchwork-providers@0.5.5(@chee/automerge-repo@2.6.0-rabbit.1))(solid-js@1.9.20)':
+  '@inkandswitch/patchwork-elements@6.2.3(b2120e441f3cd5c711fc3a2084fb81b5)':
     dependencies:
-      '@automerge/automerge': 3.5.0
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
-      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)
-      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))
-      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1)
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
+      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
+      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)))
+      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
       debug: 4.4.3
     optionalDependencies:
       '@automerge/automerge-repo-keyhive': 0.8.0-alpha.1(ws@8.23.0)
@@ -1496,21 +1500,21 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)':
+  '@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))':
     dependencies:
-      '@automerge/automerge': 3.5.0
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       debug: 4.4.3
       resolve.exports: 2.0.4
     transitivePeerDependencies:
       - supports-color
 
-  '@inkandswitch/patchwork-plugins@1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))':
+  '@inkandswitch/patchwork-plugins@1.2.9(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)))':
     dependencies:
-      '@automerge/automerge': 3.5.0
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
-      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)
-      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1)
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
+      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
+      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
       '@types/debug': 4.1.13
       '@types/node': 20.19.43
       debug: 4.4.3
@@ -1519,9 +1523,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@inkandswitch/patchwork-providers@0.5.5(@chee/automerge-repo@2.6.0-rabbit.1)':
+  '@inkandswitch/patchwork-providers@0.5.5(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))':
     dependencies:
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
 
   '@inkandswitch/patchwork@0.11.1(@types/node@20.19.43)(solid-js@1.9.20)(vite@8.3.8(@types/node@20.19.43))(ws@8.23.0)':
     dependencies:
@@ -1534,17 +1538,17 @@ snapshots:
       '@ark-0.6/automerge-subduction': '@automerge/automerge-subduction@0.16.1'
       '@ark-0.6/keyhive': '@keyhive/keyhive@0.3.0-alpha.1'
       '@ark-0.6/vanillajs': '@automerge/vanillajs@2.6.0-subduction.48'
-      '@automerge/automerge': 3.5.0
-      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1'
+      '@automerge/automerge': 3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f)
+      '@automerge/automerge-repo': '@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)'
       '@automerge/automerge-repo-keyhive': 0.8.0-alpha.1(ws@8.23.0)
       '@automerge/automerge-repo-storage-indexeddb': '@chee/automerge-repo-storage-indexeddb@2.6.0-rabbit.1'
       '@automerge/automerge-subduction': 0.21.0
       '@automerge/vanillajs': '@chee/automerge-vanillajs@2.6.0-rabbit.1'
-      '@inkandswitch/patchwork-bootloader': 0.9.9(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@chee/automerge-vanillajs@2.6.0-rabbit.1)
-      '@inkandswitch/patchwork-elements': 6.2.3(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))(@inkandswitch/patchwork-plugins@1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)))(@inkandswitch/patchwork-providers@0.5.5(@chee/automerge-repo@2.6.0-rabbit.1))(solid-js@1.9.20)
-      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)
-      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1)(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0)(@chee/automerge-repo@2.6.0-rabbit.1))
-      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1)
+      '@inkandswitch/patchwork-bootloader': 0.9.9(@automerge/automerge-repo-keyhive@0.8.0-alpha.1(ws@8.23.0))(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@chee/automerge-vanillajs@2.6.0-rabbit.1)
+      '@inkandswitch/patchwork-elements': 6.2.3(b2120e441f3cd5c711fc3a2084fb81b5)
+      '@inkandswitch/patchwork-filesystem': 0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
+      '@inkandswitch/patchwork-plugins': 1.2.9(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))(@inkandswitch/patchwork-filesystem@0.2.23(@automerge/automerge@3.5.0(patch_hash=d7cf0ea8086bf868d14e7ec121189b73a028deb43b50c782381535b654f8a94f))(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155)))
+      '@inkandswitch/patchwork-providers': 0.5.5(@chee/automerge-repo@2.6.0-rabbit.1(patch_hash=f5891c70e43f7278da69b1a1909c96afc5c0df2e34b12cbbea5e3dae858b0155))
       '@types/debug': 4.1.13
       debug: 4.4.3
       esbuild: 0.23.1

@@ -42,6 +42,9 @@ const LOAD_TIMEOUT_MS = 5000;
 // Conflicts are worked out again this long after an input or the merge last
 // changed.
 const CONFLICTS_DEBOUNCE_MS = 150;
+// How long a reader at a point in history outlives its last subscriber, so
+// stepping back and forth through the history doesn't rebuild it.
+const READER_LINGER_MS = 10_000;
 
 // Mounts on a root (`doc-url`) and hands everything beneath it an
 // `OverlayRepo`, so members resolve onto the checked-out overlay and edits
@@ -100,6 +103,14 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
   let release!: () => void;
   const ready = new Promise<void>((resolve) => (release = resolve));
   const readers = new Map<string, OverlayRepo>();
+  const readerHolds = new Map<string, number>();
+  // A merge's conflicts: the run going now, and each member's last answer
+  // with the heads it was worked out for.
+  const conflictRuns = new Map<AutomergeUrl, Promise<MergeConflicts>>();
+  const memberConflicts = new Map<
+    AutomergeUrl,
+    Map<AutomergeUrl, { key: string; conflicts: MergeConflicts[AutomergeUrl] }>
+  >();
   const overlayRepo = new OverlayRepo(repo, { ready });
   element.repo = overlayRepo as unknown as Repo;
   overlayRepo.setRoot(rootUrl);
@@ -160,6 +171,7 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
         if (overlay === undefined || at === undefined) return refuse(event);
         accept<Member[]>(event, (respond) => {
           const reader = readerFor(overlay, at);
+          const release = holdReader(overlay, at);
           let live = true;
           const answer = () =>
             void reader.members().then((members) => live && respond(members));
@@ -168,6 +180,7 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
           return () => {
             live = false;
             stop();
+            release();
           };
         });
         return;
@@ -219,6 +232,7 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
         if (overlay === undefined || at === undefined) return refuse(event);
         accept<HandleDescriptor>(event, (respond) => {
           const reader = named ? readerFor(overlay, at) : overlayRepo;
+          const release = named ? holdReader(overlay, at) : () => {};
           let seq = 0;
           let last: AutomergeUrl | undefined;
           const answer = () => {
@@ -234,7 +248,11 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
             );
           };
           answer();
-          return reader.onRemap(answer);
+          const stop = reader.onRemap(answer);
+          return () => {
+            stop();
+            release();
+          };
         });
         return;
       }
@@ -325,13 +343,15 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
           const answer = async () => {
             const merge = list.merge(url) ?? (await list.preview(url));
             if (!live || !merge) return;
-            const conflicts = await conflictsOf(merge);
+            const conflicts = await sharedConflictsOf(merge);
             const key = JSON.stringify(conflicts);
             if (!live || key === last) return;
             last = key;
             respond(conflicts);
           };
           const soon = () => {
+            // Whatever is being worked out now may have missed this change.
+            conflictRuns.delete(url);
             clearTimeout(timer);
             timer = setTimeout(() => void answer(), CONFLICTS_DEBOUNCE_MS);
           };
@@ -420,7 +440,7 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
   // for a view of another version of a member, and for another version's
   // members.
   function readerFor(overlay: Overlay, at: At): OverlayRepo {
-    const key = `${overlay ?? "main"}@${at ?? ""}`;
+    const key = readerKey(overlay, at);
     let reader = readers.get(key);
     if (reader) return reader;
     let opened!: () => void;
@@ -438,8 +458,54 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
     return reader;
   }
 
+  function readerKey(overlay: Overlay, at: At): string {
+    return `${overlay ?? "main"}@${at ?? ""}`;
+  }
+
+  // A reader at a point in history is made for whoever looks at that point,
+  // and each is a whole repo: let it go a while after the last one stops
+  // looking. (Readers of an overlay as it is go when it leaves the list.)
+  function holdReader(overlay: Overlay, at: At): () => void {
+    if (!at) return () => {};
+    const key = readerKey(overlay, at);
+    readerHolds.set(key, (readerHolds.get(key) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (readerHolds.get(key) ?? 1) - 1;
+      if (left > 0) {
+        readerHolds.set(key, left);
+        return;
+      }
+      readerHolds.delete(key);
+      setTimeout(() => {
+        if (disposed || readerHolds.has(key)) return;
+        readers.get(key)?.dispose();
+        readers.delete(key);
+      }, READER_LINGER_MS);
+    };
+  }
+
+  // Every subscriber to a merge's conflicts (the header, the sideboard, each
+  // open file) asks for them; they share one run while it's going.
+  function sharedConflictsOf(merge: MergeEntry): Promise<MergeConflicts> {
+    let run = conflictRuns.get(merge.url);
+    if (run) return run;
+    run = conflictsOf(merge);
+    conflictRuns.set(merge.url, run);
+    const done = () => {
+      if (conflictRuns.get(merge.url) === run) conflictRuns.delete(merge.url);
+    };
+    run.then(done, done);
+    return run;
+  }
+
   // Every conflict of `merge`, by member, and how each went. Only members
-  // whose versions differ between source and target can have any.
+  // whose versions differ between source and target can have any, and only
+  // where both sides changed: where one has the other's changes, the merge
+  // is that one. A member's answer is kept with the heads it was worked out
+  // for, so a rerun redoes only the members that moved.
   async function conflictsOf(merge: MergeEntry): Promise<MergeConflicts> {
     const [source, target, merged] = [merge.source, merge.target, merge.url].map((overlay) =>
       readerFor(overlay, null)
@@ -454,14 +520,32 @@ export const OverlayProvider = (element: HTMLElement & { repo?: Repo }, inherite
         const sourceDoc = (await source.find<unknown>(member.url)).doc() as Automerge.Doc<unknown>;
         if (!hasConflictPlugin(sourceDoc)) continue;
         const targetDoc = (await target.find<unknown>(member.url)).doc() as Automerge.Doc<unknown>;
+        const sourceHeads = Automerge.getHeads(sourceDoc);
+        const targetHeads = Automerge.getHeads(targetDoc);
+        if (Automerge.hasHeads(targetDoc, sourceHeads) || Automerge.hasHeads(sourceDoc, targetHeads)) {
+          continue;
+        }
         const mergedDoc = (await merged.find<unknown>(member.url)).doc() as Automerge.Doc<unknown>;
-        const versions = { source: sourceDoc, target: targetDoc };
-        const found = await findConflicts({ ...versions, auto: autoOf(sourceDoc, targetDoc) });
-        if (!found.length) continue;
-        out[member.url] = found.map((conflict) => ({
-          ...conflict,
-          state: conflictState(conflict, { ...versions, merged: mergedDoc }),
-        }));
+        const key = [sourceHeads, targetHeads, Automerge.getHeads(mergedDoc)]
+          .map((heads) => [...heads].sort().join(","))
+          .join("|");
+        let known = memberConflicts.get(merge.url);
+        if (!known) memberConflicts.set(merge.url, (known = new Map()));
+        const cached = known.get(member.url);
+        let conflicts: MergeConflicts[AutomergeUrl];
+        if (cached?.key === key) {
+          conflicts = cached.conflicts;
+        } else {
+          const versions = { source: sourceDoc, target: targetDoc };
+          const found = await findConflicts({ ...versions, auto: autoOf(sourceDoc, targetDoc) });
+          conflicts = found.map((conflict) => ({
+            ...conflict,
+            state: conflictState(conflict, { ...versions, merged: mergedDoc }),
+          }));
+          known.set(member.url, { key, conflicts });
+        }
+        if (!conflicts.length) continue;
+        out[member.url] = conflicts;
       } catch (err) {
         console.warn(`[drafts] couldn't look for conflicts in ${member.url}:`, err);
       }

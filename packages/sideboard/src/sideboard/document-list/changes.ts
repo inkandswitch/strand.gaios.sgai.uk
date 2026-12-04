@@ -4,7 +4,7 @@ import {
 } from "@automerge/automerge-repo/slim"
 import {request} from "@inkandswitch/patchwork-providers"
 import {subscribe} from "@inkandswitch/patchwork-providers-solid"
-import {createEffect, createMemo, createSignal, onCleanup} from "solid-js"
+import {createEffect, createMemo, createSignal, onCleanup, untrack} from "solid-js"
 
 // How a member differs between the two versions compared: both have it and
 // it `differs`, or only `ours` (A, the checked-out version) or `theirs` (B)
@@ -134,17 +134,28 @@ export function useChangeMarks(
 		return compare(a, b)
 	})
 
-	// A ghost is named as its entry in the folder it's in, in B.
+	// A ghost is named as its entry in the folder it's in, in B. Each folder
+	// is asked once for all its unnamed ghosts. The names already known are
+	// read untracked: a name arriving mustn't ask again for every ghost still
+	// unnamed (and drop the answers on their way).
 	createEffect(() => {
 		const current = changes()
 		const other = comparison()
 		const repo = element.repo as ViewRepo | undefined
 		if (!current || !other || !repo) return
 		const base = repo.baseRepo ?? repo
+		const known = untrack(names)
 		let live = true
+		const byParent = new Map<AutomergeUrl, Set<string>>()
 		for (const ghost of current.onlyTheirs) {
-			if (!ghost.parent || names().has(documentOf(ghost.url))) continue
-			const parent = ghost.parent
+			if (!ghost.parent) continue
+			const id = documentOf(ghost.url)
+			if (known.has(id)) continue
+			let ids = byParent.get(ghost.parent)
+			if (!ids) byParent.set(ghost.parent, (ids = new Set()))
+			ids.add(id)
+		}
+		for (const [parent, ids] of byParent) {
 			// B's version of the folder, from the overlay provider.
 			request<Descriptor>(element, {
 				type: "repo:handle-descriptor",
@@ -158,18 +169,22 @@ export function useChangeMarks(
 						if (!live) return
 						const docs =
 							(handle.doc() as {docs?: Link[]} | undefined)?.docs ?? []
-						const link = docs.find(
-							each =>
-								typeof each.url === "string" &&
-								documentOf(each.url as AutomergeUrl) === documentOf(ghost.url)
-						)
-						if (!link) return
-						setNames(previous =>
-							new Map(previous).set(documentOf(ghost.url), {
-								name: String(link.name ?? ""),
-								type: typeof link.type === "string" ? link.type : undefined,
+						const found = new Map<string, {name: string; type: string | undefined}>()
+						for (const each of docs) {
+							if (typeof each.url !== "string") continue
+							const id = documentOf(each.url as AutomergeUrl)
+							if (!ids.has(id) || found.has(id)) continue
+							found.set(id, {
+								name: String(each.name ?? ""),
+								type: typeof each.type === "string" ? each.type : undefined,
 							})
-						)
+						}
+						if (!found.size) return
+						setNames(previous => {
+							const next = new Map(previous)
+							for (const [id, name] of found) next.set(id, name)
+							return next
+						})
 					},
 					() => {}
 				)

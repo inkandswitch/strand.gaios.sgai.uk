@@ -78,14 +78,21 @@ export function conflictState(
   conflict: Conflict,
   versions: { source: Doc; target: Doc; merged: Doc }
 ): ConflictState {
-  const { source, target, merged } = versions;
-  const base = sharedHeads(source, target);
-  const inputs = new Set(
-    [...changesSince(source, base), ...changesSince(target, base)].map((change) => change.hash)
-  );
-  const since = changesSince(merged, base);
-  const byHash = new Map(since.map((change) => [change.hash, change]));
-  const touching = (change: Automerge.ChangeMetadata) => touches(merged, change, conflict.at);
+  const { merged } = versions;
+  const member = memberOf(versions);
+  const { inputs, since, byHash } = member;
+  // The place's ends in `merged`, measured once rather than per patch.
+  let range: { from: number; to: number } | undefined;
+  const rangeInMerged = () => (range ??= rangeOf(merged, conflict.at));
+  const touching = (change: Automerge.ChangeMetadata) =>
+    touches(member, change, conflict.at, rangeInMerged);
+  // Only a change the merge itself made can resolve a conflict, and a merge
+  // just started has none: it's open, whatever the inputs touched (on a
+  // notebook, working that out is a cursor lookup per patch).
+  if (since.every((change) => inputs.has(change.hash))) return "open";
+  // The inputs' changes are diffed before the merge's own: a merge change
+  // that writes the value already showing diffs as nothing when it's the
+  // first diff taken (as of automerge 3.3), and as the write after.
   const touchedBy = since.filter((change) => inputs.has(change.hash) && touching(change));
   const resolved = since.some(
     (change) =>
@@ -119,17 +126,85 @@ export function rangeOf(doc: Doc, at: Place): { from: number; to: number } {
   return { from, to: Math.max(from, to) };
 }
 
+// --- One member's merge, worked out once ----------------------------------------
+
+// What every conflict in a member shares: the version the inputs parted
+// from, the changes since, and, per change, its patches and the document as
+// it left it. A member's conflicts used to work these out each, per patch
+// for the versions: on notebooks, a thousand patches a change.
+type MemberMerge = {
+  source: Doc;
+  target: Doc;
+  merged: Doc;
+  inputs: Set<string>;
+  since: Automerge.ChangeMetadata[];
+  byHash: Map<string, Automerge.ChangeMetadata>;
+  patches: Map<string, Automerge.Patch[] | null>;
+  versions: Map<string, Doc>;
+  lengths: Map<string, number>;
+};
+
+const memberMerges = new WeakMap<object, MemberMerge>();
+
+function memberOf(versions: { source: Doc; target: Doc; merged: Doc }): MemberMerge {
+  const { source, target, merged } = versions;
+  const known = memberMerges.get(merged as object);
+  if (known && known.source === source && known.target === target) return known;
+  const base = sharedHeads(source, target);
+  const inputs = new Set(
+    [...changesSince(source, base), ...changesSince(target, base)].map((change) => change.hash)
+  );
+  const since = changesSince(merged, base);
+  const member: MemberMerge = {
+    source,
+    target,
+    merged,
+    inputs,
+    since,
+    byHash: new Map(since.map((change) => [change.hash, change])),
+    patches: new Map(),
+    versions: new Map(),
+    lengths: new Map(),
+  };
+  memberMerges.set(merged as object, member);
+  return member;
+}
+
+function patchesOf(member: MemberMerge, change: Automerge.ChangeMetadata): Automerge.Patch[] | null {
+  if (!member.patches.has(change.hash)) {
+    let patches: Automerge.Patch[] | null;
+    try {
+      patches = Automerge.diff(member.merged, change.deps, [change.hash]);
+    } catch {
+      patches = null;
+    }
+    member.patches.set(change.hash, patches);
+  }
+  return member.patches.get(change.hash)!;
+}
+
+function versionAfter(member: MemberMerge, change: Automerge.ChangeMetadata): Doc {
+  let then = member.versions.get(change.hash);
+  if (!then) {
+    then = Automerge.view(member.merged, [change.hash]);
+    member.versions.set(change.hash, then);
+  }
+  return then;
+}
+
 // --- How changes touch a place ------------------------------------------------
 
-// Whether `change` (in `doc`'s history) wrote at `at`. For a text place, an
-// edit counts when it's between the place's ends, both measured in `doc`.
-function touches(doc: Doc, change: Automerge.ChangeMetadata, at: Place): boolean {
-  let patches: Automerge.Patch[];
-  try {
-    patches = Automerge.diff(doc, change.deps, [change.hash]);
-  } catch {
-    return false;
-  }
+// Whether `change` (in the merged document's history) wrote at `at`. For a
+// text place, an edit counts when it's between the place's ends, both
+// measured in the merged document.
+function touches(
+  member: MemberMerge,
+  change: Automerge.ChangeMetadata,
+  at: Place,
+  rangeInMerged: () => { from: number; to: number }
+): boolean {
+  const patches = patchesOf(member, change);
+  if (!patches) return false;
   const isText = at.from !== undefined || at.to !== undefined;
   for (const patch of patches) {
     const path = patch.path as Path;
@@ -138,18 +213,24 @@ function touches(doc: Doc, change: Automerge.ChangeMetadata, at: Place): boolean
     if (!isText) return true;
     const index = path[at.path.length];
     if (typeof index !== "number") return true;
-    const position = positionIn(doc, change, at.path, index);
-    const range = rangeOf(doc, at);
+    const position = positionIn(member, change, at.path, index);
+    const range = rangeInMerged();
     if (position >= range.from && position <= range.to) return true;
   }
   return false;
 }
 
-// Where `index`, in the text as `change` left it, is in `doc` now.
-function positionIn(doc: Doc, change: Automerge.ChangeMetadata, path: Path, index: number): number {
+// Where `index`, in the text as `change` left it, is in the merged document now.
+function positionIn(member: MemberMerge, change: Automerge.ChangeMetadata, path: Path, index: number): number {
+  const doc = member.merged;
   try {
-    const then = Automerge.view(doc, [change.hash]);
-    const length = textOf(get(then, path))?.length ?? 0;
+    const then = versionAfter(member, change);
+    const key = `${change.hash} ${JSON.stringify(path)}`;
+    let length = member.lengths.get(key);
+    if (length === undefined) {
+      length = textOf(get(then, path))?.length ?? 0;
+      member.lengths.set(key, length);
+    }
     if (index >= length) {
       if (length === 0) return 0;
       const last = Automerge.getCursor(then, path as Automerge.Prop[], length - 1);

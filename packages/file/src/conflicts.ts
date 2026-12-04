@@ -65,9 +65,14 @@ function sides(source: string, target: string) {
 	return {source, target, both}
 }
 
+// Past this many characters of difference, the diff gives up on finding the
+// smallest one and settles for a quick one. A whole notebook rewritten can
+// otherwise take seconds; a rougher diff there only widens a conflict.
+const DIFF_SCAN_LIMIT = 5000
+
 // One side's changes, each widened to the whole lines it touches.
 function hunksOf(shared: string, text: string, side: Hunk["side"]): Hunk[] {
-	return diff(shared, text).map(change => {
+	return diff(shared, text, {scanLimit: DIFF_SCAN_LIMIT}).map(change => {
 		const last = change.toA > change.fromA ? change.toA - 1 : change.fromA
 		return {
 			side,

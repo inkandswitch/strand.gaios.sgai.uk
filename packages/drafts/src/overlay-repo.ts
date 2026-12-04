@@ -1,6 +1,7 @@
 import { Automerge } from "@automerge/automerge-repo/slim";
 import {
   Repo,
+  decodeHeads,
   encodeHeads,
   interpretAsDocumentId,
   isValidAutomergeUrl,
@@ -411,6 +412,20 @@ export class OverlayRepo {
       return { key: url, handle };
     }
     const url = this.#draftBackingUrl(root, segments, heads);
+    const pin = heads ?? this.#draftVersionOf(root).heads;
+    if (pin) {
+      // Pinned (a fork point, or asked for with heads): a find of the url
+      // with heads checks them again on every progress update. Find the
+      // document, and view it there if it has them already; else let the
+      // pinned find wait for them.
+      const documentId = parseAutomergeUrl(url).documentId;
+      const source = await this.base.find<unknown>(stringifyAutomergeUrl({ documentId }));
+      if (Automerge.hasHeads(source.doc() as Automerge.Doc<unknown>, decodeHeads(pin))) {
+        let handle = source.view(pin);
+        if (segments.length) handle = subOf(handle, segments);
+        return { key: url, handle };
+      }
+    }
     return { key: url, handle: await this.base.find<unknown>(url) };
   }
 
@@ -456,6 +471,17 @@ export class OverlayRepo {
 
   async #repoint(entry: Entry): Promise<void> {
     const seq = ++entry.seq;
+    // Every write to the checked-out draft re-points every entry. Off a merge
+    // and a point in history, where an entry reads is known without loading
+    // anything: one that hasn't moved needs no find. (The seq is bumped
+    // anyway, so an older re-point still in flight doesn't commit.)
+    if (
+      this.#checkout?.kind !== "merge" &&
+      !this.#at &&
+      this.#draftBackingUrl(entry.root, entry.segments, entry.heads) === entry.applied
+    ) {
+      return;
+    }
     try {
       const target = await this.#backing(entry.root, entry.segments, entry.heads);
       if (seq !== entry.seq || this.#disposed || target.key === entry.applied) return;

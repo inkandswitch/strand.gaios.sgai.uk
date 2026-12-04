@@ -1,0 +1,484 @@
+diff --git a/dist/AutomergeUrl.js b/dist/AutomergeUrl.js
+index 4fe5d60005031ab7de051f1fefe64cb4d63a6292..1e39fa611937494841c1dfcc702790c797924d9d 100644
+--- a/dist/AutomergeUrl.js
++++ b/dist/AutomergeUrl.js
+@@ -5,6 +5,27 @@ import { parsePath, serializePath } from "./subdoc-handles/parser.js";
+ import { makeLogger } from "./Logger.js";
+ const log = makeLogger("automerge-repo:url");
+ export const urlPrefix = "automerge:";
++
++// Decoding base58check runs a JS sha256 for the checksum, and the same urls
++// are parsed again and again. Remember what each id and head decodes to;
++// the binary id is copied out so callers can't change the remembered one.
++const DECODE_CACHE_LIMIT = 20_000;
++const decodedIds = new Map();
++const decodedHeads = new Map();
++const remember = (cache, key, value) => {
++    if (cache.size >= DECODE_CACHE_LIMIT)
++        cache.clear();
++    cache.set(key, value);
++    return value;
++};
++const cachedDocumentIdToBinary = (docId) => {
++    const known = decodedIds.has(docId)
++        ? decodedIds.get(docId)
++        : remember(decodedIds, docId, documentIdToBinary(docId));
++    return known?.slice();
++};
++const cachedHeadToHex = (head) => decodedHeads.get(head) ??
++    remember(decodedHeads, head, uint8ArrayToHexString(bs58check.decode(head)));
+ /**
+  * Parse an Automerge URL.
+  *
+@@ -27,7 +48,7 @@ export const parseAutomergeUrl = (url) => {
+         throw new Error("Invalid document URL: " + url);
+     const [, docMatch, pathStr] = match;
+     const documentId = docMatch;
+-    const binaryDocumentId = documentIdToBinary(documentId);
++    const binaryDocumentId = cachedDocumentIdToBinary(documentId);
+     if (!binaryDocumentId)
+         throw new Error("Invalid document URL: " + url);
+     const segments = pathStr !== undefined && pathStr.length > 0 ? parsePath(pathStr) : undefined;
+@@ -39,7 +60,7 @@ export const parseAutomergeUrl = (url) => {
+     const heads = (headsSection === "" ? [] : headsSection.split("|"));
+     const hexHeads = heads.map(head => {
+         try {
+-            return uint8ArrayToHexString(bs58check.decode(head));
++            return cachedHeadToHex(head);
+         }
+         catch (e) {
+             throw new Error(`Invalid head in URL: ${head}`);
+diff --git a/dist/Repo.js b/dist/Repo.js
+index 6662564892a1ba850e12072fac41bf37f644a826..9acf00fc6232a76ffa2a73c82fb8c29307159ae4 100644
+--- a/dist/Repo.js
++++ b/dist/Repo.js
+@@ -120,6 +120,10 @@ export class Repo extends EventEmitter {
+             compactionDeleteConcurrency: subductionCompactionDeleteConcurrency,
+             blobInterceptor: subductionBlobInterceptor,
+             saveThrottle: subductionSaveThrottle,
++            persist: !!storage ||
++                (subductionWebsocketEndpoints?.length ?? 0) > 0 ||
++                (subductionAdapters?.length ?? 0) > 0,
++            localLoad: documentId => this.#sources.get("storage")?.loading?.(documentId),
+             headsChannel,
+             onRemoteHeadsChanged: (documentId, storageId, heads, timestamp) => {
+                 const handle = this.#queries[documentId]?.handle;
+diff --git a/dist/StorageSource.js b/dist/StorageSource.js
+index 2701ebc492066feba0d05cf556a3d8473312bc39..714843939989d82000eaaeacffc5f560837e79c6 100644
+--- a/dist/StorageSource.js
++++ b/dist/StorageSource.js
+@@ -12,6 +12,8 @@ export class StorageSource {
+     #saveDebounceRate;
+     #saveFns = {};
+     #log = makeLogger("automerge-repo:storage-source");
++    // Loads from storage still going, by document.
++    #loads = new Map();
+     constructor(storage, saveDebounceRate, { priority = 1 } = {}) {
+         this.#storage = storage;
+         this.#saveDebounceRate = saveDebounceRate;
+@@ -19,7 +21,25 @@ export class StorageSource {
+     }
+     attach(query) {
+         const handle = query.handle;
+-        const saveFn = this.#makeSaveFn(handle.documentId);
++        const save = this.#makeSaveFn(handle.documentId);
++        // While the stored copy is loading, another source (Subduction) may fill
++        // the handle first. Saving then would find no saved heads and write the
++        // whole document again. Hold saves until the load has finished, then
++        // save once, only if the handle has changes the stored copy lacks.
++        let loading = false;
++        const saveFn = (payload) => {
++            if (!loading)
++                save(payload);
++        };
++        const saveIfAhead = (stored) => {
++            const current = handle.fullDoc();
++            const heads = Automerge.getHeads(current);
++            if (heads.length === 0)
++                return;
++            if (stored && Automerge.hasHeads(stored, heads))
++                return;
++            save({ handle, doc: current });
++        };
+         // Attach throttled save listener
+         handle.on("heads-changed", saveFn);
+         // If the handle already has data (e.g. from create/import), persist it
+@@ -31,22 +51,29 @@ export class StorageSource {
+         }
+         // Load from storage
+         query.sourcePending("storage");
++        loading = true;
++        let settle;
++        this.#loads.set(handle.documentId, new Promise(resolve => (settle = resolve)));
+         void this.#storage
+             .loadDoc(handle.documentId)
+             .then(loaded => {
++            loading = false;
+             if (loaded && Automerge.getHeads(loaded).length > 0) {
+                 // Sync may have delivered data while we were loading from disk —
+                 // merge instead of replacing to avoid clobbering newer state.
+                 handle.update(current => Automerge.getHeads(current).length === 0
+                     ? loaded
+                     : Automerge.merge(current, loaded));
++                saveIfAhead(loaded);
+                 query.sourceReady("storage");
+             }
+             else {
++                saveIfAhead(undefined);
+                 query.sourceUnavailable("storage");
+             }
+         })
+             .catch(err => {
++            loading = false;
+             // A failed storage read (or a throw while applying the loaded data)
+             // means this source can't provide the document. Mark it unavailable so
+             // the query can settle instead of hanging in `pending`, and surface the
+@@ -54,8 +81,16 @@ export class StorageSource {
+             // sources (e.g. sync) may still deliver the document.
+             this.#log.error(`Error loading document ${handle.documentId} from storage`, err);
+             query.sourceUnavailable("storage");
++        })
++            .finally(() => {
++            this.#loads.delete(handle.documentId);
++            settle();
+         });
+     }
++    /** The load of `documentId` from storage, while it's going. */
++    loading(documentId) {
++        return this.#loads.get(documentId);
++    }
+     detach(documentId) {
+         delete this.#saveFns[documentId];
+     }
+diff --git a/dist/storage/StorageSubsystem.js b/dist/storage/StorageSubsystem.js
+index 373de48918620aaf26b7d375d5269c8fc6ffada5..f8425903e87c0e14213c6595af1ec7c15fe4c23f 100644
+--- a/dist/storage/StorageSubsystem.js
++++ b/dist/storage/StorageSubsystem.js
+@@ -136,7 +136,17 @@ export class StorageSubsystem extends EventEmitter {
+             return null;
+         // Load into an Automerge document
+         const start = performance.now();
+-        const newDoc = A.loadIncremental(A.init(), binary);
++        // A whole document from scratch: `load` builds it without working out a
++        // patch for every op, which `loadIncremental` into an empty document does
++        // (about half the time of a load) for nobody to read. `loadIncremental`
++        // also takes a damaged last chunk; fall back to it if `load` won't.
++        let newDoc;
++        try {
++            newDoc = A.load(binary, { allowMissingChanges: true });
++        }
++        catch {
++            newDoc = A.loadIncremental(A.init(), binary);
++        }
+         const end = performance.now();
+         this.emit("document-loaded", {
+             documentId,
+diff --git a/dist/subduction/source.js b/dist/subduction/source.js
+index 9dbc094489be3db826ca84d23fc7b975077273f2..33f2cbedbe904f5e77d0ed14f6ec4c5d4b833425 100644
+--- a/dist/subduction/source.js
++++ b/dist/subduction/source.js
+@@ -74,6 +74,8 @@ export class SubductionSource {
+     #storage;
+     #headsChannel = null;
+     #saveThrottle;
++    #persist;
++    #localLoad;
+     #entries = new Map();
+     #log;
+     #connectionManagers = [];
+@@ -106,8 +108,10 @@ export class SubductionSource {
+      */
+     #shuttingDown = false;
+     priority;
+-    constructor({ peerId, storage, signer, websocketEndpoints, adapters, onRemoteHeadsChanged, onEphemeral, onHealExhausted, onConnectionChanged, priority = 2, policy, timeouts, compactionDeleteConcurrency = DEFAULT_COMPACTION_DELETE_CONCURRENCY, blobInterceptor, saveThrottle = 100, headsChannel, }) {
++    constructor({ peerId, storage, signer, websocketEndpoints, adapters, onRemoteHeadsChanged, onEphemeral, onHealExhausted, onConnectionChanged, priority = 2, policy, timeouts, compactionDeleteConcurrency = DEFAULT_COMPACTION_DELETE_CONCURRENCY, blobInterceptor, saveThrottle = 100, headsChannel, persist = true, localLoad, }) {
+         this.#saveThrottle = saveThrottle;
++        this.#persist = persist;
++        this.#localLoad = localLoad;
+         this.#blobInterceptor = blobInterceptor;
+         this.#onConnectionChanged = onConnectionChanged;
+         this.priority = priority;
+@@ -1199,6 +1203,21 @@ export class SubductionSource {
+             clearTimeout(entry.backstopTimer);
+             entry.backstopTimer = null;
+         }
++        // The classic store loads its own copy of the document too, and its
++        // snapshot loads faster than these blobs. Let it go first; blobs whose
++        // changes the document then has already are no news, and applying them
++        // again re-parses and re-hashes every one. (A commit's id is its change
++        // hash, a fragment's its head change: having those, it has them all.)
++        const local = this.#localLoad?.(entry.query.documentId);
++        if (local)
++            await local.catch(() => { });
++        if (!this.#blobInterceptor &&
++            !fromSibling &&
++            blobsWithIds.every(u => u.idHex) &&
++            Automerge.hasHeads(entry.handle.fullDoc(), blobsWithIds.map(u => u.idHex))) {
++            this.#scheduleCompaction(entry);
++            return true;
++        }
+         let toApply = blobsWithIds.map(u => u.blob);
+         if (this.#blobInterceptor) {
+             // Transforming one blob may let the interceptor transform others
+@@ -1373,6 +1392,11 @@ export class SubductionSource {
+      * follow this pattern.
+      */
+     async #save(entry) {
++        // A Repo with no storage and no peers to sync with (a scratch repo) has
++        // nowhere to put commits: bundling, hashing and reading them back would
++        // be work thrown away.
++        if (!this.#persist)
++            return;
+         if (entry.saveInProgress)
+             return;
+         entry.saveInProgress = true;
+diff --git a/src/AutomergeUrl.ts b/src/AutomergeUrl.ts
+index 2879b6598d2d5a44bbdcf0840fde8db12339d2ff..c6825a49dec77c50e805cf784dfa75a5ca2144d5 100644
+--- a/src/AutomergeUrl.ts
++++ b/src/AutomergeUrl.ts
+@@ -23,6 +23,27 @@ const log = makeLogger("automerge-repo:url")
+ 
+ export const urlPrefix = "automerge:"
+ 
++// Decoding base58check runs a JS sha256 for the checksum, and the same urls
++// are parsed again and again. Remember what each id and head decodes to;
++// the binary id is copied out so callers can't change the remembered one.
++const DECODE_CACHE_LIMIT = 20_000
++const decodedIds = new Map<string, Uint8Array | undefined>()
++const decodedHeads = new Map<string, string>()
++const remember = <V>(cache: Map<string, V>, key: string, value: V) => {
++  if (cache.size >= DECODE_CACHE_LIMIT) cache.clear()
++  cache.set(key, value)
++  return value
++}
++const cachedDocumentIdToBinary = (docId: DocumentId) => {
++  const known = decodedIds.has(docId)
++    ? decodedIds.get(docId)
++    : remember(decodedIds, docId, documentIdToBinary(docId))
++  return known?.slice() as BinaryDocumentId | undefined
++}
++const cachedHeadToHex = (head: string) =>
++  decodedHeads.get(head) ??
++  remember(decodedHeads, head, uint8ArrayToHexString(bs58check.decode(head)))
++
+ export interface ParsedAutomergeUrl {
+   /** unencoded DocumentId */
+   binaryDocumentId: BinaryDocumentId
+@@ -61,7 +82,7 @@ export const parseAutomergeUrl = (url: AutomergeUrl): ParsedAutomergeUrl => {
+   if (!match) throw new Error("Invalid document URL: " + url)
+   const [, docMatch, pathStr] = match
+   const documentId = docMatch as DocumentId
+-  const binaryDocumentId = documentIdToBinary(documentId)
++  const binaryDocumentId = cachedDocumentIdToBinary(documentId)
+ 
+   if (!binaryDocumentId) throw new Error("Invalid document URL: " + url)
+ 
+@@ -77,7 +98,7 @@ export const parseAutomergeUrl = (url: AutomergeUrl): ParsedAutomergeUrl => {
+   const heads = (headsSection === "" ? [] : headsSection.split("|")) as UrlHeads
+   const hexHeads = heads.map(head => {
+     try {
+-      return uint8ArrayToHexString(bs58check.decode(head))
++      return cachedHeadToHex(head)
+     } catch (e) {
+       throw new Error(`Invalid head in URL: ${head}`)
+     }
+diff --git a/src/Repo.ts b/src/Repo.ts
+index e784353a779c092f418b0e0f15d1bb6e7182f47d..18e0b289cf7f0ca3046d34efcd509e59c4bcbf3e 100644
+--- a/src/Repo.ts
++++ b/src/Repo.ts
+@@ -216,6 +216,14 @@ export class Repo extends EventEmitter<RepoEvents> {
+       compactionDeleteConcurrency: subductionCompactionDeleteConcurrency,
+       blobInterceptor: subductionBlobInterceptor,
+       saveThrottle: subductionSaveThrottle,
++      persist:
++        !!storage ||
++        (subductionWebsocketEndpoints?.length ?? 0) > 0 ||
++        (subductionAdapters?.length ?? 0) > 0,
++      localLoad: documentId =>
++        (this.#sources.get("storage") as StorageSource | undefined)?.loading(
++          documentId
++        ),
+       headsChannel,
+       onRemoteHeadsChanged: (documentId, storageId, heads, timestamp) => {
+         const handle = this.#queries[documentId]?.handle
+diff --git a/src/StorageSource.ts b/src/StorageSource.ts
+index 0edab95fd8c00c445b84e1d621eba719235659f5..4b0b64758db1f116e5f0078294722d69a11711bc 100644
+--- a/src/StorageSource.ts
++++ b/src/StorageSource.ts
+@@ -21,6 +21,8 @@ export class StorageSource implements DocumentSource {
+     (payload: DocHandleEncodedChangePayload<any>) => void
+   > = {}
+   #log = makeLogger("automerge-repo:storage-source")
++  // Loads from storage still going, by document.
++  #loads = new Map<DocumentId, Promise<void>>()
+ 
+   constructor(
+     storage: StorageSubsystem,
+@@ -34,7 +36,23 @@ export class StorageSource implements DocumentSource {
+ 
+   attach(query: DocumentQuery<unknown>): void {
+     const handle = query.handle
+-    const saveFn = this.#makeSaveFn(handle.documentId)
++    const save = this.#makeSaveFn(handle.documentId)
++
++    // While the stored copy is loading, another source (Subduction) may fill
++    // the handle first. Saving then would find no saved heads and write the
++    // whole document again. Hold saves until the load has finished, then
++    // save once, only if the handle has changes the stored copy lacks.
++    let loading = false
++    const saveFn = (payload: DocHandleEncodedChangePayload<any>) => {
++      if (!loading) save(payload)
++    }
++    const saveIfAhead = (stored: Automerge.Doc<unknown> | undefined) => {
++      const current = handle.fullDoc()
++      const heads = Automerge.getHeads(current)
++      if (heads.length === 0) return
++      if (stored && Automerge.hasHeads(stored, heads)) return
++      save({ handle, doc: current } as DocHandleEncodedChangePayload<any>)
++    }
+ 
+     // Attach throttled save listener
+     handle.on("heads-changed", saveFn)
+@@ -49,9 +67,13 @@ export class StorageSource implements DocumentSource {
+ 
+     // Load from storage
+     query.sourcePending("storage")
++    loading = true
++    let settle!: () => void
++    this.#loads.set(handle.documentId, new Promise<void>(resolve => (settle = resolve)))
+     void this.#storage
+       .loadDoc(handle.documentId)
+       .then(loaded => {
++        loading = false
+         if (loaded && Automerge.getHeads(loaded).length > 0) {
+           // Sync may have delivered data while we were loading from disk —
+           // merge instead of replacing to avoid clobbering newer state.
+@@ -60,12 +82,15 @@ export class StorageSource implements DocumentSource {
+               ? loaded
+               : Automerge.merge(current, loaded)
+           )
++          saveIfAhead(loaded)
+           query.sourceReady("storage")
+         } else {
++          saveIfAhead(undefined)
+           query.sourceUnavailable("storage")
+         }
+       })
+       .catch(err => {
++        loading = false
+         // A failed storage read (or a throw while applying the loaded data)
+         // means this source can't provide the document. Mark it unavailable so
+         // the query can settle instead of hanging in `pending`, and surface the
+@@ -77,6 +102,15 @@ export class StorageSource implements DocumentSource {
+         )
+         query.sourceUnavailable("storage")
+       })
++      .finally(() => {
++        this.#loads.delete(handle.documentId)
++        settle()
++      })
++  }
++
++  /** The load of `documentId` from storage, while it's going. */
++  loading(documentId: DocumentId): Promise<void> | undefined {
++    return this.#loads.get(documentId)
+   }
+ 
+   detach(documentId: DocumentId): void {
+diff --git a/src/storage/StorageSubsystem.ts b/src/storage/StorageSubsystem.ts
+index 2bc0cfb6db92f2aa6fad1b0fcbd7549e538f4de0..2b5903e2023c556e64cc489ae98e908c985be48b 100644
+--- a/src/storage/StorageSubsystem.ts
++++ b/src/storage/StorageSubsystem.ts
+@@ -190,7 +190,16 @@ export class StorageSubsystem extends EventEmitter<StorageSubsystemEvents> {
+ 
+     // Load into an Automerge document
+     const start = performance.now()
+-    const newDoc = A.loadIncremental(A.init(), binary) as A.Doc<T>
++    // A whole document from scratch: `load` builds it without working out a
++    // patch for every op, which `loadIncremental` into an empty document does
++    // (about half the time of a load) for nobody to read. `loadIncremental`
++    // also takes a damaged last chunk; fall back to it if `load` won't.
++    let newDoc: A.Doc<T>
++    try {
++      newDoc = A.load<T>(binary, { allowMissingChanges: true })
++    } catch {
++      newDoc = A.loadIncremental(A.init(), binary) as A.Doc<T>
++    }
+     const end = performance.now()
+     this.emit("document-loaded", {
+       documentId,
+diff --git a/src/subduction/source.ts b/src/subduction/source.ts
+index 31e0f409273281960be99ff0237bf1f8d14402d4..2f31aa389bbdd829f385983e4fa76a8dd000c66f 100644
+--- a/src/subduction/source.ts
++++ b/src/subduction/source.ts
+@@ -469,6 +469,10 @@ export interface SubductionSourceOptions {
+   /** ms a document's save waits to batch further changes. Defaults to 100. */
+   saveThrottle?: number
+   headsChannel?: string
++  /** Save commits to storage. False for a Repo with no storage and no peers. Defaults to true. */
++  persist?: boolean
++  /** The other local load of a document still going, if any, to wait for before applying blobs. */
++  localLoad?: (documentId: DocumentId) => Promise<unknown> | undefined
+ }
+ 
+ export class SubductionSource implements DocumentSource {
+@@ -476,6 +480,8 @@ export class SubductionSource implements DocumentSource {
+   #storage: SubductionStorageBridge
+   #headsChannel: (BroadcastChannel & { unref?(): void }) | null = null
+   #saveThrottle: number
++  #persist: boolean
++  #localLoad: ((documentId: DocumentId) => Promise<unknown> | undefined) | undefined
+   #entries = new Map<string, SedimentreeEntry>()
+   #log: Logger
+   #connectionManagers: ConnectionManager[] = []
+@@ -527,8 +533,12 @@ export class SubductionSource implements DocumentSource {
+     blobInterceptor,
+     saveThrottle = 100,
+     headsChannel,
++    persist = true,
++    localLoad,
+   }: SubductionSourceOptions) {
+     this.#saveThrottle = saveThrottle
++    this.#persist = persist
++    this.#localLoad = localLoad
+     this.#blobInterceptor = blobInterceptor
+     this.#onConnectionChanged = onConnectionChanged
+     this.priority = priority
+@@ -1733,6 +1743,26 @@ export class SubductionSource implements DocumentSource {
+       entry.backstopTimer = null
+     }
+ 
++    // The classic store loads its own copy of the document too, and its
++    // snapshot loads faster than these blobs. Let it go first; blobs whose
++    // changes the document then has already are no news, and applying them
++    // again re-parses and re-hashes every one. (A commit's id is its change
++    // hash, a fragment's its head change: having those, it has them all.)
++    const local = this.#localLoad?.(entry.query.documentId)
++    if (local) await local.catch(() => {})
++    if (
++      !this.#blobInterceptor &&
++      !fromSibling &&
++      blobsWithIds.every(u => u.idHex) &&
++      Automerge.hasHeads(
++        entry.handle.fullDoc(),
++        blobsWithIds.map(u => u.idHex)
++      )
++    ) {
++      this.#scheduleCompaction(entry)
++      return true
++    }
++
+     let toApply = blobsWithIds.map(u => u.blob)
+     if (this.#blobInterceptor) {
+       // Transforming one blob may let the interceptor transform others
+@@ -1928,6 +1958,10 @@ export class SubductionSource implements DocumentSource {
+    * follow this pattern.
+    */
+   async #save(entry: SedimentreeEntry) {
++    // A Repo with no storage and no peers to sync with (a scratch repo) has
++    // nowhere to put commits: bundling, hashing and reading them back would
++    // be work thrown away.
++    if (!this.#persist) return
+     if (entry.saveInProgress) return
+     entry.saveInProgress = true
+     // Cleared on every entry; the post-save delta check below

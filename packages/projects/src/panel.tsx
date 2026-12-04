@@ -80,6 +80,9 @@ export type PanelCompare = Pick<PanelState, "asked" | "setAsked"> & {
 /** What a panel shows when its view prefers no mode it takes. */
 const FALLBACK_MODE = "side-by-side"
 
+/** How long a compared view has to say which modes it draws itself. */
+const UNANSWERED_VIEW_MS = 1500
+
 export type PanelModes = ReturnType<typeof createPanelModes>
 
 /**
@@ -223,9 +226,17 @@ export function Compared(props: {
 	let viewB: HTMLElement | undefined
 	const comparing = () => props.compare.comparing()
 	const mode = () => (comparing() ? props.compare.mode() : undefined)
+	// Until the view says which modes it draws itself, the mode is only the
+	// fallback, and laying B out for it mounts a whole overlay provider that
+	// is gone again as soon as the view answers. A view that never says gets
+	// the fallback after a while.
+	const [waited, setWaited] = createSignal(false)
+	const waiting = setTimeout(() => setWaited(true), UNANSWERED_VIEW_MS)
+	onCleanup(() => clearTimeout(waiting))
 	const laidOut = () => {
 		const current = mode()
 		if (!current?.module.compose || drawnByView(current, props.compare.asked())) return
+		if (!props.compare.asked() && !waited()) return
 		return current
 	}
 

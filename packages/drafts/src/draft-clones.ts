@@ -66,7 +66,25 @@ export function install(repo: Repo, doc: Automerge.Doc<unknown>): DocHandle<unkn
 // (`saveBundle`) and load them into a fresh doc (`loadIncremental`). Its
 // heads are exactly `to`, and it shares history with the original, so it
 // merges back cleanly.
+//
+// A version is the same whoever asks: a merge's two repos (the provider's and
+// its reader) each build every input's fork point. A document snapshot never
+// changes, so the versions built from it are remembered with it. Callers only
+// read the version, or clone it first.
+const versionCache = new WeakMap<object, Map<string, Automerge.Doc<unknown>>>();
+
 function docAtVersion(doc: Automerge.Doc<unknown>, to: UrlHeads): Automerge.Doc<unknown> {
+  let versions = versionCache.get(doc as object);
+  const key = [...to].sort().join(",");
+  const known = versions?.get(key);
+  if (known) return known;
+  const version = buildVersion(doc, to);
+  if (!versions) versionCache.set(doc as object, (versions = new Map()));
+  versions.set(key, version);
+  return version;
+}
+
+function buildVersion(doc: Automerge.Doc<unknown>, to: UrlHeads): Automerge.Doc<unknown> {
   const pinHeads = decodeHeads(to);
   const metas = Automerge.getChangesMetaSince(doc, []);
   const byHash = new Map(metas.map((m) => [m.hash, m]));
