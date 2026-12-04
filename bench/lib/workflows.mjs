@@ -44,7 +44,9 @@ export async function reset(page, url, {timeout = 180000, root} = {}) {
 export function steps(page, f, url) {
 	const u = ui(page)
 	const editor = () => page.locator(".cm-content").first().waitFor({timeout: 120000})
-	const history = n => page.locator(".projects__history-row").nth(n)
+	// A sentence picked compares the version before it with after it; picked
+	// again, it goes back to now.
+	const history = n => page.locator(".projects__history-sentence").nth(n)
 	const expand = name => ({
 		action: async () => { if ((await u.item(name).getAttribute("aria-expanded")) !== "true") await u.item(name).locator(".document-list-folder__toggle").click() },
 		until: () => page.locator(`.document-list-item[aria-label="${name}"][aria-expanded=true]`).waitFor(),
@@ -66,7 +68,7 @@ export function steps(page, f, url) {
 		"open-history": {action: () => page.getByLabel("Show history").click(), until: () => history(1).waitFor({timeout: 120000})},
 		"history-entry-1": {action: () => history(1).click()},
 		"history-entry-5": {action: () => history(5).click()},
-		"history-now": {action: () => history(0).click()},
+		"history-now": {action: () => page.locator(".projects__history-item--in .projects__history-sentence").first().click()},
 		"close-history": {action: () => page.getByLabel("Hide history").click()},
 		"switch-draft": {action: () => u.pickOverlay(f.draft), until: () => u.checkedOut(f.draft).waitFor({timeout: 120000})},
 		"switch-main": {action: () => u.pickOverlay("Main"), until: () => u.checkedOut("Main").waitFor({timeout: 120000})},

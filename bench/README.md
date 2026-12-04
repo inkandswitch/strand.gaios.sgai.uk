@@ -76,5 +76,5 @@ Everyone measuring follows these, so numbers are comparable.
 | expand a folder | the row's `.document-list-folder__toggle` (clicking the row opens the folder) |
 | overlay picker | `.projects__token` (first); checkout items are `.projects__menu-item:not(.projects__menu-item--draft)`, text `"<name>copied from Main"` |
 | compare / merge | picker → `Compare with` / `Merge into` → `.projects__menu-item--draft:visible` (Main reads `"Maincopied from"`) |
-| history | `Show history` / `Hide history` button; entries `.projects__history-row` (0 is now) |
+| history | `Show history` / `Hide history` button; sentences `.projects__history-sentence` (picking one compares before and after it; the picked one is under `.projects__history-item--in`, and picking it again goes back to now). Since the history redesign these steps compare, so they aren't comparable with earlier results |
 | editor | `.cm-content` |

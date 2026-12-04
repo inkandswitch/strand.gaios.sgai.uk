@@ -167,6 +167,7 @@ export function ProjectView(props: {
 										<Show when={state.overlays()?.status === "ready"}>
 											<HistoryPanel
 												element={at()}
+												repo={props.repo}
 												overlays={state.overlays()!}
 												comparison={state.comparison()}
 												names={names()}

@@ -1,4 +1,4 @@
-import type {AutomergeUrl, Repo} from "@automerge/automerge-repo/slim"
+import {isValidAutomergeUrl, type AutomergeUrl, type Repo} from "@automerge/automerge-repo/slim"
 import {request, subscribe, type Selector} from "@inkandswitch/patchwork-providers"
 import {createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor} from "solid-js"
 import {folderLinks} from "./folders.ts"
@@ -146,15 +146,6 @@ export function short(time: number, now: number): string {
 	return `${Math.max(1, Math.floor(days / 365))}y`
 }
 
-// When, on the clock or the calendar.
-function when(time: number, now: number): string {
-	const date = new Date(time * 1000)
-	const today = new Date(now * 1000).toDateString() === date.toDateString()
-	return today
-		? date.toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"})
-		: date.toLocaleDateString(undefined, {month: "short", day: "numeric"})
-}
-
 /** Whether `entries`' newest is still going, and so the working copy. */
 export function openEntry(entries: HistoryEntry[] | undefined, now: number): HistoryEntry | undefined {
 	const newest = entries?.[0]
@@ -180,34 +171,160 @@ export function pointName(
 	names: Map<AutomergeUrl, string>,
 	now: number
 ): string {
-	if (at === null) return "Working copy"
+	if (at === null) return "Now"
 	const entry = entries?.find(each => each.id === at)
 	return entry ? entryTitle(entry, names, now) : "Earlier"
 }
 
-type Lane = 0 | 1
+// ------------------------------------------------------------------ people
 
-type Row =
-	// A lane's working copy, or the merge's result, at its top.
-	| {kind: "head"; lane: Lane; label: string; meta: string}
-	// `shared`: from before two versions parted, in the first lane.
-	| {kind: "entry"; entry: HistoryEntry; lane: Lane; shared: boolean}
+/** Who's behind an actor of the history: a contact's name and colour. */
+/** `name` is unset for someone anonymous or unknown. */
+type Person = {name?: string; color?: string}
 
-const keyOf = (row: Row) => (row.kind === "head" ? `head-${row.lane}` : row.entry.id)
-
-/** What a row's marked with, at its end: a point of a range, or what it is to a merge. */
-type Mark = {letter: "A" | "B"} | {word: string; tone: "a" | "b" | "neutral"}
+type ContactDoc = {type?: "anonymous" | "registered"; name?: string; color?: string}
 
 /**
- * The history, in the column beside the card. One lane for the checked-out
- * overlay, with its working copy at the top: clicking an entry views it,
- * read-only, and shift-clicking another compares the two. While two
- * overlays are compared or merged, a lane for each down to where they
- * parted, and then the history they share. Covering less than the whole
- * project, only the entries that changed something it covers.
+ * Who each of an entry's actors is: a contact (a url) read from its document,
+ * kept current; anything else (a bare Automerge actor) is someone unknown.
+ */
+function usePeople(repo: Repo): (who: string) => Person {
+	const [people, setPeople] = createSignal(new Map<string, Person>())
+	const asked = new Set<string>()
+	const stops: (() => void)[] = []
+	let live = true
+	onCleanup(() => {
+		live = false
+		for (const stop of stops) stop()
+	})
+	const load = (url: AutomergeUrl) => {
+		repo.find<ContactDoc>(url).then(
+			handle => {
+				if (!live) return
+				const update = () => {
+					const doc = handle.doc()
+					const name = doc?.type === "registered" && doc.name ? doc.name : undefined
+					setPeople(old => new Map(old).set(url, {name, color: doc?.color}))
+				}
+				update()
+				handle.on("change", update)
+				stops.push(() => handle.off("change", update))
+			},
+			() => {}
+		)
+	}
+	return who => {
+		if (!asked.has(who)) {
+			asked.add(who)
+			if (isValidAutomergeUrl(who)) queueMicrotask(() => load(who))
+		}
+		return people().get(who) ?? {}
+	}
+}
+
+// A colour for someone without one of their own, the same every time.
+const FALLBACK_COLORS = ["#b8860b", "#1f9d76", "#c2378a", "#d0612d", "#5b7c99", "#7a8b2c"]
+function colorOf(who: string, person: Person): string {
+	if (person.color) return person.color
+	let hash = 0
+	for (const char of who) hash = (hash * 31 + char.charCodeAt(0)) | 0
+	return FALLBACK_COLORS[Math.abs(hash) % FALLBACK_COLORS.length]
+}
+
+function initials(name: string): string {
+	const parts = name.trim().split(/\s+/).filter(Boolean)
+	if (parts.length === 0) return "?"
+	return parts.length === 1 ? parts[0][0].toUpperCase() : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function listed(words: string[]): string {
+	if (words.length <= 1) return words[0] ?? ""
+	return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+}
+
+/** "Paul and Chee", "Paul and 2 others", "Someone", "3 people". */
+function whoOf(people: Person[]): string {
+	const named = [...new Set(people.flatMap(person => (person.name ? [person.name] : [])))]
+	const others = people.filter(person => !person.name).length
+	if (named.length === 0) return others > 1 ? `${others} people` : "Someone"
+	if (others === 0) return listed(named)
+	return `${named.join(", ")} and ${others === 1 ? "someone else" : `${others} others`}`
+}
+
+/** What an entry says: who changed what. */
+function sentenceOf(entry: HistoryEntry, names: Map<AutomergeUrl, string>, person: (who: string) => Person): string {
+	const who = whoOf(entry.actors.map(person))
+	const all = entry.members.map(url => names.get(url)).filter((name): name is string => !!name)
+	const documents = all.filter(name => !name.endsWith("/"))
+	const shown = documents.length > 0 ? documents : all
+	if (shown.length === 0) return `${who} made changes`
+	const what = shown.length <= 2 ? listed(shown) : `${shown.slice(0, 2).join(", ")} +${shown.length - 2}`
+	return `${who} changed ${what}`
+}
+
+function Faces(props: {actors: string[]; person(who: string): Person}) {
+	const shown = () => [...new Set(props.actors)].slice(0, 3)
+	return (
+		<span class="projects__history-faces" classList={{"projects__history-faces--many": shown().length > 1}}>
+			<For each={shown()}>
+				{who => {
+					const person = () => props.person(who)
+					return (
+						<span class="projects__history-face" style={{background: colorOf(who, person())}} title={person().name ?? "Someone"}>
+							{person().name ? initials(person().name!) : ""}
+						</span>
+					)
+				}}
+			</For>
+		</span>
+	)
+}
+
+// ------------------------------------------------------------------ days and times
+
+function dayKey(time: number): string {
+	return new Date(time * 1000).toDateString()
+}
+
+function dayLabel(time: number, now: number): string {
+	const date = new Date(time * 1000)
+	const today = new Date(now * 1000)
+	const days = Math.round(
+		(new Date(today.toDateString()).getTime() - new Date(date.toDateString()).getTime()) / 86_400_000
+	)
+	if (days <= 0) return "Today"
+	if (days === 1) return "Yesterday"
+	if (days < 7) return date.toLocaleDateString(undefined, {weekday: "long"})
+	return date.toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+		...(date.getFullYear() !== today.getFullYear() ? {year: "numeric"} : {}),
+	})
+}
+
+function clock(time: number): string {
+	return new Date(time * 1000).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"})
+}
+
+// ------------------------------------------------------------------ the panel
+
+/**
+ * The history, in the column beside the card, as sentences by day: who
+ * changed what. The newest is the group still going, at "now"; there's no
+ * working copy row, since after the newest sentence is the working copy.
+ * Points in the history are the gaps between sentences.
+ *
+ * In one history, picking a sentence compares the version before it with the
+ * version after it; a track down the left marks what's picked, and its two
+ * ends are handles that drag from gap to gap (shift-click extends it too).
+ * While two versions are compared or merged, a column each, by time, under
+ * a dot and a name: comparing, each column's point is a handle on its own
+ * line; merging, nothing moves. Covering less than the whole project, only
+ * the entries that changed something it covers.
  */
 export function HistoryPanel(props: {
 	element: HTMLElement
+	repo: Repo
 	overlays: OverlaysState
 	comparison: Comparison
 	names: Map<AutomergeUrl, string>
@@ -215,35 +332,22 @@ export function HistoryPanel(props: {
 	covers: AutomergeUrl[] | undefined
 }) {
 	const now = useNow()
+	const person = usePeople(props.repo)
 	const send = (selector: Record<string, unknown>) => request(props.element, selector as Selector)
 	const element = () => props.element
 
 	const merge = () => (props.comparison?.kind === "merge" ? props.comparison : undefined)
 	const pair = () =>
 		props.comparison?.kind === "compare" && !historyShown(props.comparison) ? props.comparison : undefined
-	// The lanes: one overlay, or two side by side: what's checked out and
-	// what it's compared with, or a merge's target and its source.
-	const first = () => {
-		const merging = merge()
-		if (merging) return merging.target
-		const compared = pair()
-		return compared ? compared.a : props.overlays.checkedOut
-	}
-	const second = () => {
-		const merging = merge()
-		if (merging) return merging.source
-		const compared = pair()
-		return compared ? compared.b : undefined
-	}
-	const firstEntries = useHistory(element, first)
-	const secondEntries = useHistory(element, second)
-	const twoLanes = () => second() !== undefined
-
-	// Two points in one history: the later checked out, the earlier compared.
-	const range = () =>
-		historyShown(props.comparison) && props.comparison?.kind === "compare"
-			? {later: props.comparison.aAt, earlier: props.comparison.bAt}
-			: undefined
+	// The columns, comparing: from the one compared with (B) to the one
+	// checked out (A); merging, into the target from the source.
+	// (Main is null, so not `??`.)
+	const left = (): Overlay | undefined => (merge() ? merge()!.target : pair()?.b)
+	const right = (): Overlay | undefined => (merge() ? merge()!.source : pair()?.a)
+	const single = () => (left() === undefined ? props.overlays.checkedOut : undefined)
+	const singleEntries = useHistory(element, single)
+	const leftEntries = useHistory(element, left)
+	const rightEntries = useHistory(element, right)
 
 	const inScope = createMemo(() => {
 		if (!props.covers) return () => true
@@ -251,312 +355,591 @@ export function HistoryPanel(props: {
 		return (entry: HistoryEntry) => entry.members.some(url => covered.has(documentOf(url)))
 	})
 
-	const rows = createMemo<Row[]>(() => {
-		const shown = inScope()
-		const ours = firstEntries() ?? []
-		if (!twoLanes()) {
-			const going = openEntry(ours, now())
-			return [
-				{kind: "head", lane: 0, label: "Working copy", meta: "now"},
-				...ours
-					.filter(entry => entry !== going && shown(entry))
-					.map(entry => ({kind: "entry", entry, lane: 0, shared: false}) as Row),
-			]
-		}
-		// Two lanes: what each has of its own since they parted, newest
-		// first, then what they share.
-		const theirs = secondEntries() ?? []
-		const inFirst = new Set(ours.map(entry => entry.id))
-		const inSecond = new Set(theirs.map(entry => entry.id))
-		const merging = !!merge()
-		// Comparing, each lane's working copy heads it, and a burst still
-		// going is that working copy.
-		const settled = (own: HistoryEntry[]) => {
-			const going = merging ? undefined : openEntry(own, now())
-			return own.filter(entry => entry !== going && shown(entry))
-		}
-		const own: Row[] = [
-			...settled(ours.filter(entry => !inSecond.has(entry.id))).map(
-				entry => ({kind: "entry", entry, lane: 0, shared: false}) as Row
-			),
-			...settled(theirs.filter(entry => !inFirst.has(entry.id))).map(
-				entry => ({kind: "entry", entry, lane: 1, shared: false}) as Row
-			),
-		].sort((a, b) => (b as {entry: HistoryEntry}).entry.time - (a as {entry: HistoryEntry}).entry.time)
-		const name = (overlay: Overlay | undefined) => overlayName(props.overlays, overlay ?? null)
-		const heads: Row[] = merging
-			? [{kind: "head", lane: 0, label: "Merge result", meta: merge()!.published ? "draft" : "preview"}]
-			: [
-					{kind: "head", lane: 0, label: name(first()), meta: "now"},
-					{kind: "head", lane: 1, label: name(second()), meta: "now"},
-				]
-		// Where they parted stays, whatever's covered.
-		const shared = ours
-			.filter(entry => inSecond.has(entry.id))
-			.filter((entry, i) => i === 0 || shown(entry))
-			.map(entry => ({kind: "entry", entry, lane: 0, shared: true}) as Row)
-		return [...heads, ...own, ...shared]
-	})
-
-	// Where the two lanes join: the newest entry they share.
-	const fork = () => rows().findIndex(row => row.kind === "entry" && row.shared)
-
-	const marks = createMemo(() => {
-		const out = new Map<string, Mark>()
-		const list = rows()
-		const current = range()
-		if (current) {
-			out.set(current.later ?? "head-0", {letter: "B"})
-			if (current.earlier) out.set(current.earlier, {letter: "A"})
-		}
-		const parted = list[fork()]
-		if (merge()) {
-			const newest = (lane: Lane) =>
-				list.find(row => row.kind === "entry" && !row.shared && row.lane === lane)
-			const into = newest(0)
-			const to = newest(1)
-			if (into) out.set(keyOf(into), {word: "into", tone: "a"})
-			if (to) out.set(keyOf(to), {word: "to", tone: "b"})
-			if (parted) out.set(keyOf(parted), {word: "from", tone: "neutral"})
-		} else if (parted) out.set(keyOf(parted), {word: "fork", tone: "neutral"})
-		return out
-	})
-
-	// The point each lane is at: in one lane, what's checked out; comparing,
-	// the checked-out one's in the first and the compared one's in the second.
-	const selected = (row: Row) => {
-		if (merge() || (row.kind === "entry" && row.shared)) return false
-		const compared = pair()
-		const at = compared ? (row.lane === 0 ? compared.aAt : compared.bAt) : props.overlays.at
-		return row.kind === "head" ? at === null : row.entry.id === at
-	}
-	// In a range: the rows from A to B; those outside it are muted.
-	const span = createMemo(() => {
-		const current = range()
-		if (!current) return undefined
-		const list = rows()
-		const index = (at: At) => list.findIndex(row => keyOf(row) === (at ?? "head-0"))
-		const top = index(current.later)
-		const bottom = index(current.earlier)
-		return top < 0 || bottom < 0 ? undefined : {top: Math.min(top, bottom), bottom: Math.max(top, bottom)}
-	})
-	const muted = (index: number) => {
-		const row = rows()[index]
-		if (row?.kind === "entry" && row.shared) return index !== fork()
-		const current = span()
-		return !!current && (index < current.top || index > current.bottom)
-	}
-	const pickable = (row: Row) => !merge() && !(row.kind === "entry" && row.shared && pair())
-
-	const pick = async (row: Row, event: MouseEvent) => {
-		if (!pickable(row)) return
-		const at: At = row.kind === "head" ? null : row.entry.id
-		// Comparing two versions: a point in either lane moves that side,
-		// and they stay compared.
-		const compared = pair()
-		if (compared) {
-			if (row.lane === 0) await send({type: "overlay:checkout", overlay: compared.a, at})
-			else await send({type: "compare:set", overlay: compared.b, at})
-			return
-		}
-		const overlay = props.overlays.checkedOut
-		const from = props.overlays.at
-		if (!event.shiftKey || from === at) {
-			if (props.comparison) await send({type: "compare:clear"})
-			await send({type: "overlay:checkout", overlay, at})
-			return
-		}
-		// The later of the two is checked out, the earlier compared with it.
-		const list = rows()
-		const index = (point: At) => list.findIndex(each => keyOf(each) === (point ?? "head-0"))
-		const [later, earlier] = index(at) < index(from) ? [at, from] : [from, at]
-		if (props.overlays.at !== later) await send({type: "overlay:checkout", overlay, at: later})
-		await send({type: "compare:set", overlay, at: earlier})
-	}
-
-	// Colour only while two versions are on screen: the first lane in A's,
-	// the second in B's.
-	const colorOf = (lane: Lane) =>
-		!twoLanes() ? "var(--projects-history-line)" : lane === 0 ? "var(--compare-a)" : "var(--compare-b)"
+	const sentence = (entry: HistoryEntry) => sentenceOf(entry, props.names, person)
+	const timeOf = (entry: HistoryEntry, newest: boolean) =>
+		newest && openEntry([entry], now()) ? "now" : clock(entry.time)
 
 	return (
-		<div class="projects__history" classList={{"projects__history--two": twoLanes()}}>
-			<div class="projects__history-list" style={{height: `${rows().length * ROW}px`}}>
-				<Show when={span()}>
-					{current => (
-						<div
-							class="projects__history-span"
-							style={{
-								top: `${current().top * ROW}px`,
-								height: `${(current().bottom - current().top + 1) * ROW}px`,
-							}}
-						/>
-					)}
-				</Show>
-				<Lanes
-					rows={rows()}
-					fork={fork()}
-					merging={!!merge()}
-					colorOf={colorOf}
-					muted={muted}
-					selected={row => !!pair() && selected(row)}
-					ringed={row => {
-						const mark = marks().get(keyOf(row))
-						return !!mark && "word" in mark && mark.word === "into"
-					}}
+		<Show
+			when={left() !== undefined}
+			fallback={
+				<OneHistory
+					entries={(singleEntries() ?? []).filter(entry => inScope()(entry))}
+					overlay={props.overlays.checkedOut}
+					at={props.overlays.at}
+					range={
+						historyShown(props.comparison) && props.comparison?.kind === "compare"
+							? {top: props.comparison.aAt, bottom: props.comparison.bAt}
+							: undefined
+					}
+					now={now()}
+					sentence={sentence}
+					timeOf={timeOf}
+					person={person}
+					send={send}
 				/>
-				<For each={rows()}>
-					{(row, i) => (
-						<button
-							type="button"
-							class="projects__history-row"
-							classList={{
-								"projects__history-row--muted": muted(i()),
-								"projects__history-row--selected": selected(row),
-								"projects__history-row--static": !pickable(row),
-								"projects__history-row--result": row.kind === "head" && !!merge(),
-							}}
-							style={{top: `${i() * ROW}px`, "padding-left": `${TEXT_X}px`}}
-							disabled={!pickable(row)}
-							title={titleOf(row, now(), !!pair(), !!merge())}
-							onClick={event => void pick(row, event)}>
-							<span class="projects__history-row-title">
-								{row.kind === "head" ? row.label : entryTitle(row.entry, props.names, now())}
-							</span>
-							<Show when={marks().get(keyOf(row))}>
-								{mark => {
-									const current = mark()
-									return "letter" in current ? (
-										<span class="projects__point-badge">{current.letter}</span>
-									) : (
-										<span class={`projects__history-mark projects__history-mark--${current.tone}`}>
-											{current.word}
-										</span>
-									)
-								}}
-							</Show>
-							<span class="projects__history-row-time">
-								{row.kind === "head" ? row.meta : short(row.entry.time, now())}
-							</span>
-						</button>
-					)}
+			}>
+			<TwoVersions
+				left={left()!}
+				right={right()!}
+				leftEntries={leftEntries() ?? []}
+				rightEntries={rightEntries() ?? []}
+				inScope={inScope()}
+				merge={merge()}
+				pair={pair()}
+				name={overlay => overlayName(props.overlays, overlay)}
+				now={now()}
+				sentence={sentence}
+				timeOf={timeOf}
+				person={person}
+				send={send}
+			/>
+		</Show>
+	)
+}
+
+type SentenceProps = {
+	sentence(entry: HistoryEntry): string
+	timeOf(entry: HistoryEntry, newest: boolean): string
+	person(who: string): Person
+}
+
+function Sentence(
+	props: SentenceProps & {
+		entry: HistoryEntry
+		newest: boolean
+		muted?: boolean
+		title?: string
+		onPick?(event: MouseEvent): void
+	}
+) {
+	return (
+		<button
+			type="button"
+			class="projects__history-sentence"
+			classList={{"projects__history-sentence--muted": !!props.muted}}
+			disabled={!props.onPick}
+			title={props.title}
+			onClick={event => props.onPick?.(event)}>
+			<Faces actors={props.entry.actors} person={props.person} />
+			<span class="projects__history-text">{props.sentence(props.entry)}</span>
+			<span class="projects__history-time">{props.timeOf(props.entry, props.newest)}</span>
+		</button>
+	)
+}
+
+/** A point you can drag along a track: a small dot, a ring on hover, filled while dragged. */
+function Handle(props: {
+	label: string
+	color?: string
+	dragging: boolean
+	onGrab(event: PointerEvent): void
+}) {
+	return (
+		<span
+			class="projects__history-point"
+			classList={{"projects__history-point--dragging": props.dragging}}
+			style={props.color ? {"--history-point": props.color} : undefined}>
+			<span class="projects__history-point-rule" />
+			<span class="projects__history-point-label">{props.label}</span>
+			<span
+				class="projects__history-handle"
+				role="slider"
+				aria-label={`Point in the history: ${props.label}`}
+				title="Drag to another gap"
+				onPointerDown={event => {
+					event.preventDefault()
+					event.stopPropagation()
+					props.onGrab(event)
+				}}
+			/>
+		</span>
+	)
+}
+
+/**
+ * Follows a handle being dragged: the gap nearest the pointer, among the
+ * elements in `list` marked `data-gap` (each a gap at its top edge) that
+ * `allowed` lets it go to. Answers the gap it was let go at.
+ */
+function dragGap(
+	event: PointerEvent,
+	list: HTMLElement,
+	attribute: string,
+	allowed: (gap: number) => boolean,
+	onMove: (gap: number) => void
+): Promise<number | undefined> {
+	const boundaries = [...list.querySelectorAll<HTMLElement>(`[${attribute}]`)]
+		.map(each => ({gap: Number(each.getAttribute(attribute)), y: each.getBoundingClientRect().top}))
+		.filter(each => allowed(each.gap))
+	return new Promise(resolve => {
+		let current: number | undefined
+		const move = (e: PointerEvent) => {
+			let best: {gap: number; y: number} | undefined
+			for (const each of boundaries) if (!best || Math.abs(each.y - e.clientY) < Math.abs(best.y - e.clientY)) best = each
+			if (best && best.gap !== current) {
+				current = best.gap
+				onMove(best.gap)
+			}
+		}
+		const up = () => {
+			window.removeEventListener("pointermove", move)
+			window.removeEventListener("pointerup", up)
+			window.removeEventListener("pointercancel", up)
+			resolve(current)
+		}
+		window.addEventListener("pointermove", move)
+		window.addEventListener("pointerup", up)
+		window.addEventListener("pointercancel", up)
+		move(event)
+	})
+}
+
+// ------------------------------------------------------------------ one history
+
+type Item = {kind: "day"; label: string; gap: number} | {kind: "entry"; entry: HistoryEntry; gap: number}
+
+/** Sentences with a day's heading before each day's first; each sentence's gap is its index. */
+function itemsOf(entries: HistoryEntry[], now: number): Item[] {
+	const out: Item[] = []
+	let day: string | undefined
+	entries.forEach((entry, gap) => {
+		const key = dayKey(entry.time)
+		if (key !== day) {
+			day = key
+			out.push({kind: "day", label: dayLabel(entry.time, now), gap})
+		}
+		out.push({kind: "entry", entry, gap})
+	})
+	return out
+}
+
+function OneHistory(
+	props: SentenceProps & {
+		entries: HistoryEntry[]
+		overlay: Overlay
+		at: At
+		range: {top: At; bottom: At} | undefined
+		now: number
+		send(selector: Record<string, unknown>): Promise<unknown>
+	}
+) {
+	let list: HTMLDivElement | undefined
+	// Gap k is above sentence k: the version after it, the newest's being the
+	// working copy. Below the last there's nothing to name.
+	const count = () => props.entries.length
+	const pointAt = (gap: number): At => (gap === 0 ? null : props.entries[gap]?.id ?? null)
+	const gapOf = (at: At): number | undefined => {
+		if (at === null) return 0
+		const index = props.entries.findIndex(entry => entry.id === at)
+		return index < 0 ? undefined : index
+	}
+	const labelOf = (gap: number) => (gap === 0 ? "now" : clock(props.entries[gap].time))
+
+	const [dragging, setDragging] = createSignal<{end: "top" | "bottom"; gap: number}>()
+	// What's picked: a range's two gaps, or one point being viewed.
+	const picked = createMemo(() => {
+		const range = props.range
+		let top = range ? gapOf(range.top) : props.at !== null ? gapOf(props.at) : undefined
+		let bottom = range ? gapOf(range.bottom) : undefined
+		const drag = dragging()
+		if (drag?.end === "top") top = drag.gap
+		if (drag?.end === "bottom") bottom = drag.gap
+		return {top, bottom}
+	})
+	const inRange = (gap: number) => {
+		const {top, bottom} = picked()
+		return top !== undefined && bottom !== undefined && gap >= top && gap < bottom
+	}
+
+	// Check out the later gap, and compare the earlier with it.
+	// Both points are named before anything's sent: checking out changes what
+	// the panel is given, and the gaps with it.
+	const show = async (top: number, bottom: number | undefined) => {
+		const overlay = props.overlay
+		const later = pointAt(top)
+		const earlier = bottom === undefined || bottom >= count() ? undefined : pointAt(bottom)
+		if (earlier === undefined) {
+			if (props.range) await props.send({type: "compare:clear"})
+			await props.send({type: "overlay:checkout", overlay, at: later})
+			return
+		}
+		if (props.at !== later) await props.send({type: "overlay:checkout", overlay, at: later})
+		await props.send({type: "compare:set", overlay, at: earlier})
+	}
+
+	const pick = async (gap: number, event: MouseEvent) => {
+		const {top, bottom} = picked()
+		if (event.shiftKey && top !== undefined) {
+			const end = bottom ?? top + 1
+			await show(Math.min(top, gap), Math.max(end, gap + 1))
+			return
+		}
+		// Picking what's picked again lets it go, back to now.
+		if (top === gap && bottom === gap + 1) {
+			await props.send({type: "compare:clear"})
+			await props.send({type: "overlay:checkout", overlay: props.overlay, at: null})
+			return
+		}
+		await show(gap, gap + 1)
+	}
+
+	const grab = async (end: "top" | "bottom", event: PointerEvent) => {
+		if (!list) return
+		const {top, bottom} = picked()
+		const allowed = (gap: number) =>
+			end === "top"
+				? gap < (bottom ?? count()) && gap < count()
+				: top !== undefined && gap > top && gap < count()
+		setDragging({end, gap: end === "top" ? (top ?? 0) : (bottom ?? 0)})
+		const gap = await dragGap(event, list, "data-gap", allowed, gap => setDragging({end, gap}))
+		setDragging(undefined)
+		if (gap === undefined) return
+		if (end === "top") await show(gap, bottom)
+		else if (top !== undefined) await show(top, gap)
+	}
+
+	const handleAt = (gap: number): "top" | "bottom" | undefined => {
+		const {top, bottom} = picked()
+		if (gap === top) return "top"
+		if (gap === bottom) return "bottom"
+		return undefined
+	}
+
+	const point = (gap: number) => {
+		const end = handleAt(gap)
+		return (
+			<Show when={end}>
+				{which => (
+					<Handle
+						label={labelOf(gap)}
+						dragging={dragging()?.end === which()}
+						onGrab={event => void grab(which(), event)}
+					/>
+				)}
+			</Show>
+		)
+	}
+
+	return (
+		<div class="projects__history" classList={{"projects__history--picked": picked().top !== undefined}}>
+			<div class="projects__history-list" ref={list}>
+				<For each={itemsOf(props.entries, props.now)}>
+					{item =>
+						item.kind === "day" ? (
+							<div
+								class="projects__history-day"
+								classList={{"projects__history-item--in": inRange(item.gap) && picked().top !== item.gap}}>
+								{item.label}
+							</div>
+						) : (
+							<div
+								class="projects__history-item"
+								classList={{"projects__history-item--in": inRange(item.gap)}}
+								data-gap={item.gap}>
+								<Sentence
+									entry={item.entry}
+									newest={item.gap === 0}
+									sentence={props.sentence}
+									timeOf={props.timeOf}
+									person={props.person}
+									title={`${ago(item.entry.time, props.now)}\nCompare before and after; shift-click another to take in more`}
+									onPick={event => void pick(item.gap, event)}
+								/>
+								{point(item.gap)}
+							</div>
+						)
+					}
 				</For>
+				<Show when={props.entries.length > 0}>
+					<div class="projects__history-end">{point(count())}</div>
+				</Show>
 			</div>
 		</div>
 	)
 }
 
-function titleOf(row: Row, now: number, comparing: boolean, merging: boolean): string | undefined {
-	const time = row.kind === "entry" ? `${ago(row.entry.time, now)} · ${when(row.entry.time, now)}` : undefined
-	if (merging || (row.kind === "entry" && row.shared && comparing)) return time
-	const hint = comparing
-		? row.lane === 0
-			? "Check this point out"
-			: "Compare with this point"
-		: row.kind === "head"
-			? "Back to the working copy"
-			: "View as it was then; shift-click another to compare"
-	return time ? `${time}\n${hint}` : hint
-}
+// ------------------------------------------------------------------ two versions
 
-// The lines down each lane and its dots. The second lane runs down to where
-// the two parted, and joins the first there; past that, what they share is
-// drawn faint. A head's line, to the first entry below it, is dashed.
-function Lanes(props: {
-	rows: Row[]
-	fork: number
-	merging: boolean
-	colorOf(lane: Lane): string
-	muted(index: number): boolean
-	selected(row: Row): boolean
-	ringed(row: Row): boolean
-}) {
-	const y = (index: number) => index * ROW + ROW / 2
-	const faint = "var(--projects-faint)"
-	const segments = createMemo(() => {
-		const out: {d: string; color: string; dashed: boolean}[] = []
-		const rows = props.rows
-		for (const lane of [0, 1] as const) {
-			const indices = rows.flatMap((row, i) => (row.lane === lane ? [i] : []))
-			for (let k = 0; k + 1 < indices.length; k++) {
-				const from = indices[k]
-				const to = indices[k + 1]
-				const dim = props.muted(from) || props.muted(to) || (props.fork >= 0 && from >= props.fork)
-				out.push({
-					d: `M${LANE_X[lane]},${y(from)} V${y(to)}`,
-					color: dim ? faint : props.colorOf(lane),
-					dashed: rows[from].kind === "head",
-				})
+type PairRow =
+	| {kind: "day"; label: string}
+	| {kind: "own"; side: 0 | 1; entry: HistoryEntry; gap: number}
+	| {kind: "fork"}
+	| {kind: "shared"; entry: HistoryEntry}
+	| {kind: "shared-day"; label: string}
+
+function TwoVersions(
+	props: SentenceProps & {
+		left: Overlay
+		right: Overlay
+		leftEntries: HistoryEntry[]
+		rightEntries: HistoryEntry[]
+		inScope(entry: HistoryEntry): boolean
+		merge: Extract<Comparison, {kind: "merge"}> | undefined
+		pair: Extract<Comparison, {kind: "compare"}> | undefined
+		name(overlay: Overlay): string
+		now: number
+		send(selector: Record<string, unknown>): Promise<unknown>
+	}
+) {
+	let list: HTMLDivElement | undefined
+	const colors = () =>
+		props.merge ? (["var(--compare-a)", "var(--compare-b)"] as const) : (["var(--compare-b)", "var(--compare-a)"] as const)
+
+	// Each side's own entries since they parted, and what they share.
+	const sides = createMemo(() => {
+		const inLeft = new Set(props.leftEntries.map(entry => entry.id))
+		const inRight = new Set(props.rightEntries.map(entry => entry.id))
+		const own: [HistoryEntry[], HistoryEntry[]] = [
+			props.leftEntries.filter(entry => !inRight.has(entry.id) && props.inScope(entry)),
+			props.rightEntries.filter(entry => !inLeft.has(entry.id) && props.inScope(entry)),
+		]
+		const shared = props.leftEntries.filter(entry => inRight.has(entry.id)).filter((entry, i) => i === 0 || props.inScope(entry))
+		return {own, shared}
+	})
+
+	const rows = createMemo<PairRow[]>(() => {
+		const {own, shared} = sides()
+		const mine = [
+			...own[0].map((entry, gap) => ({kind: "own" as const, side: 0 as const, entry, gap})),
+			...own[1].map((entry, gap) => ({kind: "own" as const, side: 1 as const, entry, gap})),
+		].sort((a, b) => b.entry.time - a.entry.time)
+		const out: PairRow[] = []
+		let day: string | undefined
+		for (const row of mine) {
+			const key = dayKey(row.entry.time)
+			if (key !== day) {
+				day = key
+				out.push({kind: "day", label: dayLabel(row.entry.time, props.now)})
 			}
+			out.push(row)
 		}
-		// The second lane bends into the first where they parted.
-		const last = rows.reduce((found, row, i) => (row.lane === 1 ? i : found), -1)
-		if (last >= 0 && props.fork > last) {
-			const at = y(props.fork)
-			out.push({
-				d: `M${LANE_X[1]},${y(last)} V${at - 12} Q${LANE_X[1]},${at} ${LANE_X[0] + 5},${at}`,
-				color: props.colorOf(1),
-				dashed: rows[last].kind === "head",
-			})
+		out.push({kind: "fork"})
+		day = undefined
+		for (const entry of shared) {
+			const key = dayKey(entry.time)
+			if (key !== day) {
+				day = key
+				out.push({kind: "shared-day", label: dayLabel(entry.time, props.now)})
+			}
+			out.push({kind: "shared", entry})
 		}
-		// A merge's source rises into its result.
-		const firstSource = rows.findIndex(row => row.lane === 1)
-		if (props.merging && firstSource > 0) {
-			out.push({
-				d: `M${LANE_X[1]},${y(firstSource) - 6} V${y(0) + 8} Q${LANE_X[1]},${y(0)} ${LANE_X[0] + 6},${y(0)}`,
-				color: props.colorOf(1),
-				dashed: true,
+		return out
+	})
+
+	// Each side's point, comparing: gap k above its own sentence k, the
+	// newest's being now; below its last, where they parted.
+	const ats = (): [At, At] | undefined => (props.pair ? [props.pair.bAt, props.pair.aAt] : undefined)
+	const pointAt = (side: 0 | 1, gap: number): At => {
+		const {own, shared} = sides()
+		if (gap === 0) return null
+		return own[side][gap]?.id ?? shared[0]?.id ?? null
+	}
+	const gapOf = (side: 0 | 1, at: At): number => {
+		if (at === null) return 0
+		const index = sides().own[side].findIndex(entry => entry.id === at)
+		return index < 0 ? sides().own[side].length : index
+	}
+	const [dragging, setDragging] = createSignal<{side: 0 | 1; gap: number}>()
+	const gapNow = (side: 0 | 1): number | undefined => {
+		const drag = dragging()
+		if (drag?.side === side) return drag.gap
+		const at = ats()
+		return at ? gapOf(side, at[side]) : undefined
+	}
+	const labelOf = (side: 0 | 1, gap: number) => {
+		if (gap === 0) return "now"
+		const entry = sides().own[side][gap] ?? sides().shared[0]
+		return entry ? clock(entry.time) : ""
+	}
+
+	const move = async (side: 0 | 1, gap: number) => {
+		const pair = props.pair
+		if (!pair) return
+		const at = pointAt(side, gap)
+		if (side === 1) await props.send({type: "overlay:checkout", overlay: pair.a, at})
+		else await props.send({type: "compare:set", overlay: pair.b, at})
+	}
+
+	const grab = async (side: 0 | 1, event: PointerEvent) => {
+		if (!list) return
+		const attribute = `data-gap-${side}`
+		setDragging({side, gap: gapNow(side) ?? 0})
+		const gap = await dragGap(event, list, attribute, () => true, gap => setDragging({side, gap}))
+		setDragging(undefined)
+		if (gap !== undefined) await move(side, gap)
+	}
+
+	// Where each side's gaps sit: its gap 0 on the first row, its gap k on
+	// the row of its sentence k, the last on the fork.
+	const anchors = createMemo(() => {
+		const out: [Map<number, number>, Map<number, number>] = [new Map(), new Map()]
+		const list = rows()
+		for (const side of [0, 1] as const) {
+			out[side].set(0, 0)
+			list.forEach((row, index) => {
+				if (row.kind === "own" && row.side === side && row.gap > 0) out[side].set(index, row.gap)
+				if (row.kind === "fork") out[side].set(index, sides().own[side].length)
 			})
 		}
 		return out
 	})
-	return (
-		<svg class="projects__history-lanes" width="100%" height={props.rows.length * ROW} aria-hidden="true">
-			<For each={segments()}>
-				{segment => (
-					<path
-						d={segment.d}
-						fill="none"
-						stroke={segment.color}
-						stroke-width={segment.dashed ? 1.5 : 1.8}
-						stroke-dasharray={segment.dashed ? "3 3" : undefined}
-					/>
-				)}
-			</For>
-			<For each={props.rows}>
-				{(row, i) => {
-					const x = LANE_X[row.lane]
-					const color = () => (props.muted(i()) ? faint : props.colorOf(row.lane))
-					if (row.kind === "head")
-						return (
-							<circle
-								cx={x}
-								cy={y(i())}
-								r={5}
-								class="projects__history-dot--head"
-								classList={{"projects__history-dot--chosen": props.selected(row)}}
-								style={{stroke: color()}}
-							/>
-						)
-					return (
-						<Show
-							when={!props.ringed(row) && !props.selected(row)}
-							fallback={
-								<>
-									<circle cx={x} cy={y(i())} r={5.5} class="projects__history-dot--ring" style={{stroke: color()}} />
-									<circle cx={x} cy={y(i())} r={2.6} style={{fill: color()}} />
-								</>
-							}>
-							<circle
-								cx={x}
-								cy={y(i())}
-								r={i() === props.fork ? 4 : props.muted(i()) ? 3 : 3.4}
-								style={{fill: i() === props.fork ? "var(--projects-secondary)" : color()}}
-							/>
-						</Show>
-					)
+	const gapAtRow = (side: 0 | 1, index: number) => anchors()[side].get(index)
+
+	// Whether a side's line, on a row, is above its point: dashed, and its
+	// sentences faded.
+	const beforePoint = (side: 0 | 1, index: number) => {
+		const gap = gapNow(side)
+		if (!gap) return false
+		const anchor = [...anchors()[side].entries()].find(([, each]) => each === gap)?.[0]
+		return anchor !== undefined && index < anchor
+	}
+
+	const cell = (side: 0 | 1, row: PairRow, index: number) => {
+		const gap = () => gapAtRow(side, index)
+		const forked = () => row.kind === "fork" || row.kind === "shared"
+		return (
+			<div
+				class="projects__history-cell"
+				classList={{
+					"projects__history-cell--line": side === 0 || !forked(),
+					"projects__history-cell--before": beforePoint(side, index),
+					"projects__history-cell--shared": forked(),
 				}}
-			</For>
-		</svg>
+				style={{"--history-line": colors()[side]}}
+				{...{[`data-gap-${side}`]: gap()}}>
+				<Show when={row.kind === "own" && row.side === side && row}>
+					{own => (
+						<Sentence
+							entry={own().entry}
+							newest={own().gap === 0}
+							sentence={props.sentence}
+							timeOf={props.timeOf}
+							person={props.person}
+							muted={beforePoint(side, index)}
+							title={props.pair ? "Move this version’s point to after it" : undefined}
+							onPick={props.pair ? () => void move(side, own().gap) : undefined}
+						/>
+					)}
+				</Show>
+				<Show when={row.kind === "day" && side === 0 && row}>
+					{day => <span class="projects__history-day-label">{day().label}</span>}
+				</Show>
+				<Show when={props.pair && gap() !== undefined && gap() === gapNow(side)}>
+					<Handle
+						label={labelOf(side, gap()!)}
+						color={colors()[side]}
+						dragging={dragging()?.side === side}
+						onGrab={event => void grab(side, event)}
+					/>
+				</Show>
+			</div>
+		)
+	}
+
+	return (
+		<div class="projects__history projects__history--two" classList={{"projects__history--merge": !!props.merge}}>
+			<Show when={props.merge}>
+				{merge => (
+					<div class="projects__history-result">
+						<span class="projects__history-result-ring" />
+						<span class="projects__history-result-name">Merge result</span>
+						<span class="projects__history-result-meta">{merge().published ? "draft" : "preview"}</span>
+					</div>
+				)}
+			</Show>
+			<Show when={props.merge}>
+				<div class="projects__history-pair-row projects__history-join" style={{"--history-bend": colors()[1]}} aria-hidden="true">
+					<div class="projects__history-join-left" style={{"--history-line": colors()[0]}} />
+					<div class="projects__history-join-right" style={{"--history-line": colors()[1]}} />
+				</div>
+			</Show>
+			<div class="projects__history-pair-row projects__history-heads">
+				<For each={[0, 1] as const}>
+					{side => (
+						<div class="projects__history-head" style={{"--history-line": colors()[side]}}>
+							<Show when={props.pair}>
+								<span class="projects__history-fromto">{side === 0 ? "From" : "To"}</span>
+							</Show>
+							<span class="projects__history-head-name">
+								<span class="projects__history-head-dot" />
+								{props.name(side === 0 ? props.left : props.right)}
+								<Show when={props.pair && ats()?.[side] !== null && gapNow(side) !== undefined}>
+									<span class="projects__history-head-at">{labelOf(side, gapNow(side)!)}</span>
+								</Show>
+							</span>
+						</div>
+					)}
+				</For>
+				<Show when={props.pair}>
+					<span class="projects__history-arrow" aria-hidden="true">
+						→
+					</span>
+				</Show>
+			</div>
+			<div class="projects__history-list" ref={list}>
+				<For each={rows()}>
+					{(row, index) =>
+						row.kind === "shared-day" ? (
+							<div class="projects__history-pair-row projects__history-pair-row--shared projects__history-pair-row--day">
+								<div class="projects__history-cell projects__history-cell--shared projects__history-cell--line projects__history-cell--span">
+									<span class="projects__history-day-label">{row.label}</span>
+								</div>
+							</div>
+						) : row.kind === "shared" ? (
+							<div class="projects__history-pair-row projects__history-pair-row--shared">
+								<div class="projects__history-cell projects__history-cell--shared projects__history-cell--line projects__history-cell--span">
+									<Sentence
+										entry={row.entry}
+										newest={false}
+										muted
+										sentence={props.sentence}
+										timeOf={props.timeOf}
+										person={props.person}
+									/>
+								</div>
+							</div>
+						) : row.kind === "fork" ? (
+							<div class="projects__history-pair-row projects__history-fork" style={{"--history-bend": colors()[1]}}>
+								<div
+									class="projects__history-fork-left"
+									style={{"--history-line": colors()[0]}}
+									{...{"data-gap-0": gapAtRow(0, index())}}>
+									<span class="projects__history-fork-dot" />
+									<Show when={props.pair && gapAtRow(0, index()) === gapNow(0)}>
+										<Handle
+											label={labelOf(0, gapNow(0)!)}
+											color={colors()[0]}
+											dragging={dragging()?.side === 0}
+											onGrab={event => void grab(0, event)}
+										/>
+									</Show>
+								</div>
+								<div
+									class="projects__history-fork-right"
+									style={{"--history-line": colors()[1]}}
+									{...{"data-gap-1": gapAtRow(1, index())}}>
+									<Show when={props.pair && gapAtRow(1, index()) === gapNow(1)}>
+										<Handle
+											label={labelOf(1, gapNow(1)!)}
+											color={colors()[1]}
+											dragging={dragging()?.side === 1}
+											onGrab={event => void grab(1, event)}
+										/>
+									</Show>
+								</div>
+							</div>
+						) : (
+							<div
+								class="projects__history-pair-row"
+								classList={{"projects__history-pair-row--day": row.kind === "day"}}>
+								{cell(0, row, index())}
+								{cell(1, row, index())}
+							</div>
+						)
+					}
+				</For>
+			</div>
+		</div>
 	)
 }
