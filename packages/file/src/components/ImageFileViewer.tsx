@@ -46,7 +46,7 @@ export function ImageFileViewer(props: {
 		? subscribe<any>(props.element, {
 				type: "compare-mode:view",
 				modes: {"onion-skin": true, swipe: true},
-				prefers: "swipe",
+				prefers: "onion-skin",
 			})
 		: () => undefined
 
