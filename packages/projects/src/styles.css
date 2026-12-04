@@ -1675,7 +1675,10 @@ button.projects__token:popover-open {
 	color: var(--projects-secondary);
 	font-size: 0.65rem;
 	font-weight: 700;
+	/* on a day's heading it's not part of the heading */
+	letter-spacing: normal;
 	line-height: 0.9rem;
+	text-transform: none;
 	opacity: 0;
 }
 

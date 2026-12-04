@@ -28,9 +28,13 @@ export function useHistory(
 	overlay: Accessor<Overlay | undefined>
 ): Accessor<HistoryEntry[] | undefined> {
 	const [entries, setEntries] = createSignal<HistoryEntry[]>()
+	// Asked again only when it's another overlay, not whenever what names it
+	// is worked out again: asking empties the list until the answer's back.
+	const where = createMemo(element)
+	const asked = createMemo(overlay)
 	createEffect(() => {
-		const at = element()
-		const which = overlay()
+		const at = where()
+		const which = asked()
 		setEntries(undefined)
 		if (!at || which === undefined) return
 		onCleanup(
@@ -497,19 +501,28 @@ function dragGap(
 
 // ------------------------------------------------------------------ one history
 
-type Item = {kind: "day"; label: string; gap: number} | {kind: "entry"; entry: HistoryEntry; gap: number}
+// `point`: whether the gap above its sentence is drawn on it.
+type Item =
+	| {kind: "day"; key: string; label: string; gap: number; point: boolean}
+	| {kind: "entry"; key: string; entry: HistoryEntry; gap: number; point: boolean}
 
-/** Sentences with a day's heading before each day's first; each sentence's gap is its index. */
+/**
+ * Sentences with a day's heading before each day's first; each sentence's gap
+ * is its index. The gap above a day's first sentence is above its heading,
+ * right under the sentence before; the newest's has nothing before it, and
+ * stays under its heading.
+ */
 function itemsOf(entries: HistoryEntry[], now: number): Item[] {
 	const out: Item[] = []
 	let day: string | undefined
 	entries.forEach((entry, gap) => {
 		const key = dayKey(entry.time)
-		if (key !== day) {
+		const headed = key !== day
+		if (headed) {
 			day = key
-			out.push({kind: "day", label: dayLabel(entry.time, now), gap})
+			out.push({kind: "day", key: `day:${key}`, label: dayLabel(entry.time, now), gap, point: gap > 0})
 		}
-		out.push({kind: "entry", entry, gap})
+		out.push({kind: "entry", key: entry.id, entry, gap, point: !headed || gap === 0})
 	})
 	return out
 }
@@ -607,9 +620,8 @@ function OneHistory(
 	}
 
 	const point = (gap: number) => {
-		const end = handleAt(gap)
 		return (
-			<Show when={end}>
+			<Show when={handleAt(gap)}>
 				{which => (
 					<Handle
 						label={labelOf(gap)}
@@ -621,35 +633,50 @@ function OneHistory(
 		)
 	}
 
+	// Rows by what they are, so each stays as it is while what's around it
+	// changes: made again, the whole list would blink at every pick.
+	const items = createMemo(() => itemsOf(props.entries, props.now))
+	const keys = createMemo(() => items().map(item => item.key), undefined, {
+		equals: (a, b) => a.length === b.length && a.every((key, i) => key === b[i]),
+	})
+	const byKey = createMemo(() => new Map(items().map(item => [item.key, item])))
+
 	return (
 		<div class="projects__history" classList={{"projects__history--picked": picked().top !== undefined}}>
 			<div class="projects__history-list" ref={list}>
-				<For each={itemsOf(props.entries, props.now)}>
-					{item =>
-						item.kind === "day" ? (
+				<For each={keys()}>
+					{key => {
+						// gone from the list a moment before its row is: what it last was
+						let last = byKey().get(key)!
+						const item = () => (last = byKey().get(key) ?? last)
+						const gap = () => item().gap
+						const entry = () => item() as Extract<Item, {kind: "entry"}>
+						return last.kind === "day" ? (
 							<div
 								class="projects__history-day"
-								classList={{"projects__history-item--in": inRange(item.gap) && picked().top !== item.gap}}>
-								{item.label}
+								classList={{"projects__history-item--in": gap() > 0 && inRange(gap())}}
+								data-gap={item().point ? gap() : undefined}>
+								{(item() as Extract<Item, {kind: "day"}>).label}
+								<Show when={item().point}>{point(gap())}</Show>
 							</div>
 						) : (
 							<div
 								class="projects__history-item"
-								classList={{"projects__history-item--in": inRange(item.gap)}}
-								data-gap={item.gap}>
+								classList={{"projects__history-item--in": inRange(gap())}}
+								data-gap={item().point ? gap() : undefined}>
 								<Sentence
-									entry={item.entry}
-									newest={item.gap === 0}
+									entry={entry().entry}
+									newest={gap() === 0}
 									sentence={props.sentence}
 									timeOf={props.timeOf}
 									person={props.person}
-									title={`${ago(item.entry.time, props.now)}\nCompare before and after; shift-click another to take in more`}
-									onPick={event => void pick(item.gap, event)}
+									title={`${ago(entry().entry.time, props.now)}\nCompare before and after; shift-click another to take in more`}
+									onPick={event => void pick(gap(), event)}
 								/>
-								{point(item.gap)}
+								<Show when={item().point}>{point(gap())}</Show>
 							</div>
 						)
-					}
+					}}
 				</For>
 				<Show when={props.entries.length > 0}>
 					<div class="projects__history-end">{point(count())}</div>
