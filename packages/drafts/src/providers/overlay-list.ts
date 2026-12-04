@@ -1,3 +1,4 @@
+import type { Automerge } from "@automerge/automerge-repo/slim";
 import {
   isValidAutomergeUrl,
   type AutomergeUrl,
@@ -5,6 +6,7 @@ import {
   type Repo,
 } from "@automerge/automerge-repo/slim";
 
+import { createdAt } from "../history.js";
 import {
   DRAFT_NAME,
   isDraftDoc,
@@ -166,7 +168,14 @@ export function createOverlayList(options: {
     );
     const drafts: DraftEntry[] = [...draftUrls].map((url) => {
       const draft = tracked.get(url)!.doc() as DraftDoc;
-      return { url, name: draft.name ?? DRAFT_NAME, parent: listedParent(draft.parent, draftUrls) };
+      const entry: DraftEntry = {
+        url,
+        name: draft.name ?? DRAFT_NAME,
+        parent: listedParent(draft.parent, draftUrls),
+      };
+      const created = createdAt(draft as Automerge.Doc<unknown>);
+      if (created !== undefined) entry.created = created;
+      return entry;
     });
     const live = (input: AutomergeUrl | null) => input === null || draftUrls.has(input);
     const merges: MergeEntry[] = [];
@@ -229,7 +238,8 @@ function sameLists(a: Lists, b: Lists): boolean {
       (draft, i) =>
         draft.url === b.drafts[i].url &&
         draft.name === b.drafts[i].name &&
-        draft.parent === b.drafts[i].parent
+        draft.parent === b.drafts[i].parent &&
+        draft.created === b.drafts[i].created
     ) &&
     a.merges.every(
       (merge, i) =>

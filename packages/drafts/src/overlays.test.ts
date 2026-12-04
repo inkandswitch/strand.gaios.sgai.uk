@@ -124,9 +124,11 @@ describe("the overlay provider", () => {
     const second = await send<AutomergeUrl>({ type: "draft:create", parent: first });
     const state = await overlays.until((s) => s.drafts.length === 2 && s.checkedOut === second);
     expect(state.drafts).toEqual([
-      { url: first, name: "Draft", parent: null },
-      { url: second, name: "Draft", parent: first },
+      { url: first, name: "Draft", parent: null, created: expect.any(Number) },
+      { url: second, name: "Draft", parent: first, created: expect.any(Number) },
     ]);
+    // when each was forked, to the second
+    expect(Math.abs(state.drafts[0].created! - Date.now() / 1000)).toBeLessThan(60);
     expect(await send({ type: "draft:rename", draft: first, name: " Mine " })).toBe(true);
     await overlays.until((s) => s.drafts[0].name === "Mine");
     dispose();

@@ -1,10 +1,22 @@
 import type {AutomergeUrl} from "@automerge/automerge-repo/slim"
 import {request, subscribe, type Selector} from "@inkandswitch/patchwork-providers"
-import {createEffect, createSignal, createUniqueId, For, onCleanup, Show, type JSX} from "solid-js"
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	createUniqueId,
+	For,
+	Index,
+	mapArray,
+	onCleanup,
+	Show,
+	type Accessor,
+} from "solid-js"
 import type {WorkspaceCompare} from "./compare.ts"
 import {ComparePicker, ModeControls} from "./compare-ui.tsx"
 import {pointName, useHistory, useNow, type MemberNames} from "./history.tsx"
 import {CaretIcon, CheckIcon} from "./open-with.tsx"
+import {ageLabel, layoutRibbons, type Line, type RibbonRow, type Ribbons} from "./ribbons.ts"
 import type {SidePanels} from "./side-panels.ts"
 import {
 	historyShown,
@@ -14,6 +26,7 @@ import {
 	type Comparison,
 	type MergeConflicts,
 	type DraftEntry,
+	type HistoryEntry,
 	type MergeEntry,
 	type Overlay,
 	type OverlaysState,
@@ -101,7 +114,7 @@ export function WorkspaceHeader(props: {
 /**
  * What's checked out and what to do next with it, read as one sentence:
  *
- *   - one draft: `draft ▾`
+ *   - one draft: `draft ▪▪▪ ▾`, with the last of its ribbon
  *   - a point in its history: `draft ▾ │ point · read-only ×`
  *   - two points: `draft ▾ │ Ⓐ earlier → Ⓑ later ×`
  *   - two versions: `● ours ▾ ↔ ● theirs ▾ ×`
@@ -114,10 +127,8 @@ function VersionUnit(props: {
 	names: MemberNames
 	send(selector: Selector): Promise<unknown>
 }) {
-	const [renaming, setRenaming] = createSignal(false)
 	const ours = () => props.overlays.checkedOut
 	const merge = () => mergeShown(props.comparison)
-	const draft = () => props.overlays.drafts.find(entry => entry.url === ours())
 	const name = (overlay: Overlay) => overlayName(props.overlays, overlay)
 	const now = useNow()
 	const history = useHistory(
@@ -140,27 +151,13 @@ function VersionUnit(props: {
 			when={merge()}
 			fallback={
 				<div class="projects__unit" role="group" aria-label="Version">
-					<Show
-						when={!renaming() || !draft()}
-						fallback={
-							<NameInput
-								class="projects__token-rename"
-								value={draft()!.name}
-								label="Draft name"
-								commit={next => {
-									setRenaming(false)
-									void props.send({type: "draft:rename", draft: draft()!.url, name: next})
-								}}
-								cancel={() => setRenaming(false)}
-							/>
-						}>
-						<OverlayMenu
-							overlays={props.overlays}
-							comparison={props.comparison}
-							send={props.send}
-							rename={() => setRenaming(true)}
-						/>
-					</Show>
+					<OverlayMenu
+						overlays={props.overlays}
+						comparison={props.comparison}
+						element={props.element}
+						history={history}
+						send={props.send}
+					/>
 					<Show when={pair()}>
 						{compared => (
 							<>
@@ -472,52 +469,76 @@ function WorkspaceModes(props: {compare: WorkspaceCompare}) {
 }
 
 /**
- * The checked-out overlay's token, opening the drafts and saved merge
- * drafts to check out another, and what to do with this one: compare it with another
- * version or merge it into one, copy it, rename it, delete it.
+ * The checked-out overlay's token, with the last of its ribbon in it, opening
+ * the drafts picker: main and each draft as a ribbon of what was done in it
+ * and when, each copy hanging off the one it was copied from. A row checks
+ * its draft out; beside it, comparing it with the checked-out one, merging
+ * that into it, and the rest: copying, renaming and deleting it.
  */
 function OverlayMenu(props: {
 	overlays: OverlaysState
 	comparison: Comparison
+	/** where each version's history is asked from */
+	element: HTMLElement
+	/** the checked-out overlay's history */
+	history: Accessor<HistoryEntry[] | undefined>
 	send(selector: Selector): Promise<unknown>
-	rename(): void
 }) {
 	const id = createUniqueId()
-	const compareId = createUniqueId()
-	const mergeId = createUniqueId()
+	const rowMenuId = createUniqueId()
 	let token!: HTMLButtonElement
 	let menu!: HTMLDivElement
-	let compareMenu!: HTMLDivElement
-	let mergeMenu!: HTMLDivElement
-	let compareItem!: HTMLButtonElement
-	let mergeItem!: HTMLButtonElement
+	let rowMenu!: HTMLDivElement
 	const ours = () => props.overlays.checkedOut
 	const name = (overlay: Overlay) => overlayName(props.overlays, overlay)
-	const draft = () => props.overlays.drafts.find(entry => entry.url === ours())
-	const drafts = () => inTreeOrder(props.overlays.drafts)
+	const draftOf = (overlay: Overlay) => props.overlays.drafts.find(entry => entry.url === overlay)
 	const twoVersions = () => !!props.comparison && !historyShown(props.comparison)
-	const copiedFrom = (entry: DraftEntry) => `copied from ${name(entry.parent)}`
-	// What a draft would merge into first: the one it was copied from.
-	const parent = (): Overlay | undefined => draft()?.parent
-	const versions = (): Overlay[] => [null, ...drafts().map(entry => entry.url)]
+	const theirs = () => (twoVersions() ? props.comparison?.b : undefined)
 	const savedMerges = () => props.overlays.merges.filter(entry => entry.published)
-	const compareWith = () =>
-		[...versions(), ...savedMerges().map(entry => entry.url)].filter(overlay => overlay !== ours())
-	const mergeInto = () => {
-		const others = versions().filter(overlay => overlay !== ours())
-		const first = parent()
-		return first === undefined ? others : [first, ...others.filter(overlay => overlay !== first)]
-	}
-	const hasCopies = () => props.overlays.drafts.some(entry => entry.parent === ours())
-	const [submenu, setSubmenu] = createSignal<"compare" | "merge">()
-	const toggled = (which: "compare" | "merge") => (open: boolean) =>
-		setSubmenu(current => (open ? which : current === which ? undefined : current))
-	const close = () => menu.hidePopover()
-	const closeSubmenus = () => {
-		compareMenu.hidePopover()
-		mergeMenu.hidePopover()
-	}
+	const now = useNow()
+	const [opened, setOpened] = createSignal(false)
+	const [renaming, setRenaming] = createSignal<AutomergeUrl>()
+	// The row whose menu is open, or was last.
+	const [menuRow, setMenuRow] = createSignal<{overlay: Overlay; open: boolean}>()
+	let rowMenuClosed = 0
 
+	// Every other version's history, while the picker's open; what the
+	// checked-out one's says of the versions it was copied from, until then.
+	const others = useHistories(
+		() => props.element,
+		() =>
+			opened()
+				? [null, ...props.overlays.drafts.map(entry => entry.url)].filter(overlay => overlay !== ours())
+				: []
+	)
+	const burstsOf = (overlay: Overlay) => {
+		const entries = (overlay === ours() ? undefined : others().get(overlay)) ?? props.history() ?? []
+		return entries.filter(entry => entry.overlay === overlay).map(entry => entry.time)
+	}
+	const ribbons = createMemo(() =>
+		layoutRibbons(
+			[
+				{overlay: null, parent: null, bursts: burstsOf(null)},
+				...props.overlays.drafts.map(
+					(entry): Line => ({
+						overlay: entry.url,
+						parent: entry.parent,
+						created: entry.created,
+						bursts: burstsOf(entry.url),
+					})
+				),
+			],
+			now()
+		)
+	)
+	// Rows by what they show, so one stays as it is while its ribbon moves.
+	const order = createMemo(() => ribbons().rows.map(row => row.overlay), undefined, {
+		equals: (a, b) => a.length === b.length && a.every((overlay, i) => overlay === b[i]),
+	})
+	const rowOf = (overlay: Overlay) => ribbons().rows.find(row => row.overlay === overlay)
+	const recent = () => rowOf(ours())?.levels.slice(-3) ?? []
+
+	const close = () => menu.hidePopover()
 	const actions = {
 		checkout(overlay: Overlay) {
 			close()
@@ -534,43 +555,111 @@ function OverlayMenu(props: {
 			// Opens a preview, or the merge draft there is for the pair.
 			void props.send({type: "merge:create", source: ours(), target})
 		},
-		copy() {
+		copy(parent: Overlay) {
 			close()
-			void props.send({type: "draft:create", parent: ours()})
+			void props.send({type: "draft:create", parent})
 		},
-		rename() {
-			close()
-			props.rename()
+		rename(draft: AutomergeUrl) {
+			rowMenu.hidePopover()
+			setRenaming(draft)
 		},
-		remove() {
-			const current = draft()
+		remove(draft: AutomergeUrl) {
+			const entry = draftOf(draft)
 			close()
-			if (!current) return
-			const warning = hasCopies()
-				? `Delete “${current.name}”? The drafts copied from it stay. This can't be undone.`
-				: `Delete “${current.name}”? This can't be undone.`
-			if (window.confirm(warning)) void props.send({type: "overlay:delete", overlay: current.url})
+			if (!entry) return
+			const copied = props.overlays.drafts.some(other => other.parent === draft)
+			const warning = copied
+				? `Delete “${entry.name}”? The drafts copied from it stay. This can't be undone.`
+				: `Delete “${entry.name}”? This can't be undone.`
+			if (window.confirm(warning)) void props.send({type: "overlay:delete", overlay: draft})
 		},
 	}
+	const openRowMenu = (overlay: Overlay, button: HTMLElement) => {
+		// Pressing a row's button again closes its menu: it was let go as the
+		// press began, so it isn't opened again.
+		if (menuRow()?.overlay === overlay && performance.now() - rowMenuClosed < 400) return
+		setMenuRow({overlay, open: true})
+		below(button, rowMenu, "end")
+		rowMenu.showPopover()
+	}
+	const menuOpenFor = (overlay: Overlay) => menuRow()?.open === true && menuRow()?.overlay === overlay
 
-	const item = (overlay: Overlay, meta?: string) => (
-		<button
-			type="button"
-			role="menuitemradio"
-			aria-checked={overlay === ours()}
-			class="projects__menu-item"
-			onClick={() => actions.checkout(overlay)}>
-			<span class="projects__menu-icon projects__menu-check">
-				<Show when={overlay === ours()}>
-					<CheckIcon />
+	const row = (overlay: Overlay) => {
+		const ribbon = () => rowOf(overlay)
+		const current = () => overlay === ours()
+		const entry = () => draftOf(overlay)
+		return (
+			<div
+				class="projects__draft"
+				classList={{
+					"projects__draft--current": current(),
+					"projects__draft--ours": twoVersions() && current(),
+					"projects__draft--theirs": theirs() === overlay,
+					"projects__draft--other": twoVersions() && !current() && theirs() !== overlay,
+					"projects__draft--quiet": !!ribbon()?.quiet && !current(),
+					"projects__draft--menu": menuOpenFor(overlay),
+				}}>
+				<Show
+					when={renaming() !== overlay || !entry()}
+					fallback={
+						<div class="projects__draft-pick">
+							<Ribbon ribbons={ribbons()} overlay={overlay} />
+							<NameInput
+								class="projects__draft-rename"
+								value={entry()!.name}
+								label="Draft name"
+								commit={next => {
+									setRenaming(undefined)
+									void props.send({type: "draft:rename", draft: entry()!.url, name: next})
+								}}
+								cancel={() => setRenaming(undefined)}
+							/>
+						</div>
+					}>
+					<button
+						type="button"
+						role="menuitemradio"
+						aria-checked={current()}
+						class="projects__draft-pick"
+						onClick={() => actions.checkout(overlay)}>
+						<Ribbon ribbons={ribbons()} overlay={overlay} />
+						<span class="projects__draft-dot" aria-hidden="true" />
+						<span class="projects__draft-name">{name(overlay)}</span>
+					</button>
+					<span class="projects__draft-actions">
+						<Show when={!current()}>
+							<button
+								type="button"
+								class="projects__draft-action"
+								title={`Compare with ${name(ours())}`}
+								aria-label={`Compare ${name(overlay)} with ${name(ours())}`}
+								onClick={() => actions.compare(overlay)}>
+								<CompareIcon />
+							</button>
+							<button
+								type="button"
+								class="projects__draft-action"
+								title={`Merge ${name(ours())} into this`}
+								aria-label={`Merge ${name(ours())} into ${name(overlay)}`}
+								onClick={() => actions.merge(overlay)}>
+								<MergeIcon />
+							</button>
+						</Show>
+						<button
+							type="button"
+							class="projects__draft-action"
+							aria-haspopup="menu"
+							aria-expanded={menuOpenFor(overlay)}
+							title="More"
+							aria-label={`More for ${name(overlay)}`}
+							onClick={event => openRowMenu(overlay, event.currentTarget)}>
+							<MoreIcon />
+						</button>
+					</span>
 				</Show>
-			</span>
-			<span class="projects__menu-name">{name(overlay)}</span>
-			<Show when={meta}>
-				<span class="projects__menu-meta">{meta}</span>
-			</Show>
-		</button>
-	)
+			</div>
+		)
+	}
 
 	return (
 		<>
@@ -587,6 +676,14 @@ function OverlayMenu(props: {
 					<span class="projects__token-dot" aria-hidden="true" />
 				</Show>
 				<span class="projects__token-name">{name(ours())}</span>
+				{/* the last of its ribbon: whether anything's being done in it */}
+				<Show when={!twoVersions() && recent().length > 0}>
+					<span class="projects__token-ribbon" aria-hidden="true">
+						<Index each={recent()}>
+							{level => <span class="projects__ribbon-cell" data-level={level() ?? undefined} />}
+						</Index>
+					</span>
+				</Show>
 				<CaretIcon />
 			</button>
 			<div
@@ -594,82 +691,182 @@ function OverlayMenu(props: {
 				id={id}
 				popover="auto"
 				role="menu"
-				class="projects__menu"
+				aria-label="Drafts"
+				class="projects__menu projects__menu--drafts"
 				onBeforeToggle={event => {
 					if (event.newState === "open") below(token, menu)
+				}}
+				onToggle={event => {
+					setOpened(event.newState === "open")
+					if (event.newState !== "open") setRenaming(undefined)
 				}}>
-				<p class="projects__menu-heading">Drafts</p>
-				<div onMouseEnter={closeSubmenus}>
-					{item(null)}
-					<For each={drafts()}>{entry => item(entry.url, copiedFrom(entry))}</For>
+				<div class="projects__drafts" style={{"--cells": ribbons().cells}}>
+					<p class="projects__drafts-axis" aria-hidden="true">
+						<span>{ribbons().cells > 1 ? ageLabel(ribbons().age) : ""}</span>
+						<span>now</span>
+					</p>
+					<For each={order()}>{row}</For>
 				</div>
 				<Show when={savedMerges().length > 0}>
 					<p class="projects__menu-heading">Merge drafts</p>
-					<div onMouseEnter={closeSubmenus}>
-						<For each={savedMerges()}>{entry => item(entry.url)}</For>
-					</div>
+					<For each={savedMerges()}>
+						{entry => (
+							<div class="projects__draft" classList={{"projects__draft--current": entry.url === ours()}}>
+								<button
+									type="button"
+									role="menuitemradio"
+									aria-checked={entry.url === ours()}
+									class="projects__draft-pick"
+									onClick={() => actions.checkout(entry.url)}>
+									<span class="projects__draft-name">{name(entry.url)}</span>
+								</button>
+								<Show when={entry.url !== ours()}>
+									<span class="projects__draft-actions">
+										<button
+											type="button"
+											class="projects__draft-action"
+											title={`Compare with ${name(ours())}`}
+											aria-label={`Compare ${name(entry.url)} with ${name(ours())}`}
+											onClick={() => actions.compare(entry.url)}>
+											<CompareIcon />
+										</button>
+									</span>
+								</Show>
+							</div>
+						)}
+					</For>
 				</Show>
 				<hr />
-				<Show when={compareWith().length > 0}>
-					<SubmenuItem
-						ref={el => (compareItem = el)}
-						expanded={submenu() === "compare"}
-						open={() => beside(compareItem, menu, compareMenu)}>
-						Compare with
-					</SubmenuItem>
-				</Show>
-				<Show when={mergeInto().length > 0}>
-					<SubmenuItem
-						ref={el => (mergeItem = el)}
-						expanded={submenu() === "merge"}
-						open={() => beside(mergeItem, menu, mergeMenu)}>
-						Merge into
-					</SubmenuItem>
-				</Show>
-				<div onMouseEnter={closeSubmenus}>
-					<button type="button" role="menuitem" class="projects__menu-item" onClick={actions.copy}>
-						<span class="projects__menu-icon" />
-						Create draft
-					</button>
-					<Show when={draft()}>
-						<button type="button" role="menuitem" class="projects__menu-item" onClick={actions.rename}>
-							<span class="projects__menu-icon" />
-							Rename
-						</button>
-						<button
-							type="button"
-							role="menuitem"
-							class="projects__menu-item projects__menu-item--danger"
-							onClick={actions.remove}>
-							<span class="projects__menu-icon" />
-							Delete draft
-						</button>
+				<button
+					type="button"
+					role="menuitem"
+					class="projects__menu-item"
+					onClick={() => actions.copy(ours())}>
+					Create draft
+				</button>
+
+				<div
+					ref={rowMenu}
+					id={rowMenuId}
+					popover="auto"
+					role="menu"
+					class="projects__menu"
+					onBeforeToggle={event => {
+						// as it's let go, not a moment after: the press that did it comes next
+						if (event.newState !== "open") rowMenuClosed = performance.now()
+					}}
+					onToggle={event => {
+						const open = event.newState === "open"
+						setMenuRow(current => current && {...current, open})
+					}}>
+					<Show when={menuRow()}>
+						{at => (
+							<>
+								<Show when={at().overlay !== ours()}>
+									<button
+										type="button"
+										role="menuitem"
+										class="projects__menu-item"
+										onClick={() => actions.compare(at().overlay)}>
+										<span class="projects__menu-icon">
+											<CompareIcon />
+										</span>
+										Compare with {name(ours())}
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										class="projects__menu-item"
+										onClick={() => actions.merge(at().overlay)}>
+										<span class="projects__menu-icon">
+											<MergeIcon />
+										</span>
+										Merge {name(ours())} into this
+									</button>
+									<hr />
+								</Show>
+								<button
+									type="button"
+									role="menuitem"
+									class="projects__menu-item"
+									onClick={() => actions.copy(at().overlay)}>
+									<span class="projects__menu-icon" />
+									Copy
+								</button>
+								<Show when={at().overlay}>
+									{draft => (
+										<>
+											<button
+												type="button"
+												role="menuitem"
+												class="projects__menu-item"
+												onClick={() => actions.rename(draft())}>
+												<span class="projects__menu-icon" />
+												Rename
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												class="projects__menu-item projects__menu-item--danger"
+												onClick={() => actions.remove(draft())}>
+												<span class="projects__menu-icon" />
+												Delete
+											</button>
+										</>
+									)}
+								</Show>
+							</>
+						)}
 					</Show>
 				</div>
-
-				<OverlaySubmenu
-					ref={el => (compareMenu = el)}
-					id={compareId}
-					label={`Compare ${name(ours())} with`}
-					overlays={compareWith()}
-					name={name}
-					checked={overlay => props.comparison?.b === overlay}
-					toggled={toggled("compare")}
-					pick={actions.compare}
-				/>
-				<OverlaySubmenu
-					ref={el => (mergeMenu = el)}
-					id={mergeId}
-					label={`Merge ${name(ours())} into`}
-					overlays={mergeInto()}
-					name={name}
-					suggested={parent()}
-					toggled={toggled("merge")}
-					pick={actions.merge}
-				/>
 			</div>
 		</>
 	)
+}
+
+/** One version's ribbon, and the line down to it from what it was copied from. */
+function Ribbon(props: {ribbons: Ribbons; overlay: Overlay}) {
+	const at = () => props.ribbons.rows.findIndex(row => row.overlay === props.overlay)
+	const row = () => props.ribbons.rows[at()] as RibbonRow | undefined
+	const fork = () => {
+		const parent = row()?.parentRow
+		if (parent === null || parent === undefined) return undefined
+		return {
+			left: `${(row()!.start / props.ribbons.cells) * 100}%`,
+			height: `calc(${at() - parent} * var(--draft-row) - 6px)`,
+		}
+	}
+	return (
+		<span class="projects__ribbon" aria-hidden="true">
+			<Show when={fork()}>{style => <span class="projects__ribbon-fork" style={style()} />}</Show>
+			<Index each={row()?.levels ?? []}>
+				{level => <span class="projects__ribbon-cell" data-level={level() ?? undefined} />}
+			</Index>
+		</span>
+	)
+}
+
+/**
+ * Each of `overlays`' history while it's listed, by overlay. What was read
+ * of one no longer listed is kept, to show until it's read again.
+ */
+function useHistories(
+	element: Accessor<HTMLElement>,
+	overlays: Accessor<Overlay[]>
+): Accessor<Map<Overlay, HistoryEntry[]>> {
+	const [all, setAll] = createSignal(new Map<Overlay, HistoryEntry[]>())
+	const keys = () => overlays().map(overlay => overlay ?? "main")
+	createEffect(
+		mapArray(keys, key => {
+			const overlay = key === "main" ? null : key
+			onCleanup(
+				subscribe<HistoryEntry[]>(element(), {type: "overlay:history", overlay} as Selector, entries =>
+					setAll(previous => new Map(previous).set(overlay, entries))
+				)
+			)
+		})
+	)
+	return all
 }
 
 /** Versions to pick one from, the suggested one first. */
@@ -745,31 +942,6 @@ function inTreeOrder(drafts: DraftEntry[]): DraftEntry[] {
 	return out
 }
 
-function SubmenuItem(props: {
-	ref(element: HTMLButtonElement): void
-	expanded: boolean
-	open(): void
-	children: JSX.Element
-}) {
-	return (
-		<button
-			ref={props.ref}
-			type="button"
-			role="menuitem"
-			aria-haspopup="menu"
-			aria-expanded={props.expanded}
-			class="projects__menu-item"
-			onMouseEnter={() => props.open()}
-			onClick={() => props.open()}>
-			<span class="projects__menu-icon" />
-			<span class="projects__menu-name">{props.children}</span>
-			<span class="projects__menu-chevron">
-				<ChevronIcon />
-			</span>
-		</button>
-	)
-}
-
 // Under `anchor`, lined up with its left edge, or its right one.
 function below(anchor: HTMLElement, menu: HTMLElement, align: "start" | "end" = "start") {
 	const box = anchor.getBoundingClientRect()
@@ -784,35 +956,33 @@ function below(anchor: HTMLElement, menu: HTMLElement, align: "start" | "end" = 
 	menu.style.right = `${Math.max(8, document.documentElement.clientWidth - box.right)}px`
 }
 
-// To the right of `menu`, level with `item`, or to its left where the window
-// ends.
-function beside(item: HTMLElement, menu: HTMLElement, submenu: HTMLElement) {
-	if (submenu.matches(":popover-open")) return
-	const row = item.getBoundingClientRect()
-	const box = menu.getBoundingClientRect()
-	submenu.style.top = `${row.top - 4}px`
-	submenu.style.left = `${box.right + 4}px`
-	submenu.showPopover()
-	const width = submenu.getBoundingClientRect().width
-	if (box.right + 4 + width > window.innerWidth - 8)
-		submenu.style.left = `${Math.max(8, box.left - 4 - width)}px`
+// Two versions, overlapping: comparing one with another.
+function CompareIcon() {
+	return (
+		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+			<circle cx="6" cy="8" r="4" />
+			<circle cx="10" cy="8" r="4" />
+		</svg>
+	)
 }
 
-// lucide `chevron-right`
-function ChevronIcon() {
+// Two lines coming together and going on down: merging into this one.
+function MergeIcon() {
 	return (
-		<svg
-			xmlns="http://www.w3.org/2000/svg"
-			width="12"
-			height="12"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			stroke-width="2"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-			aria-hidden="true">
-			<path d="m9 18 6-6-6-6" />
+		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="M3.5 2.5C3.5 6 8 5.5 8 9M12.5 2.5C12.5 6 8 5.5 8 9v4.5" />
+			<path d="m5.5 11.5 2.5 2.5 2.5-2.5" />
+		</svg>
+	)
+}
+
+// lucide `ellipsis`
+function MoreIcon() {
+	return (
+		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<circle cx="12" cy="12" r="1" />
+			<circle cx="19" cy="12" r="1" />
+			<circle cx="5" cy="12" r="1" />
 		</svg>
 	)
 }

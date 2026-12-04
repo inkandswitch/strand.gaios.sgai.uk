@@ -34,6 +34,8 @@ export type DraftEntry = {
 	name: string
 	/** the nearest listed draft it was forked off; null for main */
 	parent: AutomergeUrl | null
+	/** when it was forked, in Unix seconds, if known */
+	created?: number
 }
 
 export type MergeEntry = {

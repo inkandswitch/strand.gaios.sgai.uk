@@ -579,17 +579,14 @@ button.projects__token:popover-open {
 	white-space: nowrap;
 }
 
-.projects__token-rename {
-	width: 10rem;
-	height: 1.8rem;
-	padding: 0 0.75rem;
-	box-sizing: border-box;
-	border: 1px solid var(--projects-divider);
-	border-radius: var(--projects-radius-lg);
-	background: var(--projects-surface);
-	color: var(--projects-fg);
-	font: inherit;
-	font-size: 0.9rem;
+/* the last three cells of the checked-out version's ribbon */
+.projects__token-ribbon {
+	display: grid;
+	flex: none;
+	grid-auto-columns: 10px;
+	grid-auto-flow: column;
+	height: 4px;
+	--ribbon-ink: var(--projects-fg);
 }
 
 /* the draft menu and its submenus */
@@ -719,6 +716,216 @@ button.projects__token:popover-open {
 	margin-left: auto;
 	padding-left: var(--projects-space-lg);
 	color: var(--projects-secondary);
+}
+
+/* the drafts picker: a ribbon per version on one time axis, darker where
+   more was done, each copy hanging off the one it was copied from */
+
+.projects__menu--drafts[popover] {
+	max-width: 30rem;
+}
+
+.projects__drafts {
+	--draft-row: 1.75rem;
+	--ribbon-width: 10.5rem;
+}
+
+.projects__drafts-axis {
+	display: flex;
+	justify-content: space-between;
+	width: var(--ribbon-width);
+	margin: 0 0 0 0.55rem;
+	padding: 0.25rem 0 0.1rem;
+	color: var(--projects-faint);
+	font-size: 0.62rem;
+}
+
+.projects__draft {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: var(--draft-row, 1.75rem);
+	border-radius: var(--projects-radius);
+}
+
+.projects__draft:hover,
+.projects__draft:focus-within,
+.projects__draft--menu {
+	background: var(--projects-hover);
+}
+
+.projects__draft--current {
+	background: var(--projects-field);
+	box-shadow: inset 0 0 0 1px var(--projects-surface-edge);
+}
+
+.projects__draft-pick {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 0.6rem;
+	min-width: 0;
+	height: 100%;
+	padding: 0 4.6rem 0 0.55rem;
+	border: none;
+	border-radius: inherit;
+	background: none;
+	color: var(--projects-fg);
+	font: inherit;
+	font-size: 0.9rem;
+	text-align: start;
+}
+
+.projects__draft-pick:focus-visible {
+	outline: none;
+}
+
+.projects__draft--current .projects__draft-name {
+	font-weight: 600;
+}
+
+.projects__draft--quiet .projects__draft-name {
+	color: var(--projects-faint);
+}
+
+.projects__draft-name {
+	overflow: hidden;
+	max-width: 12rem;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* a version's colour, only while it's one of the two on screen */
+.projects__draft-dot {
+	display: none;
+	flex: none;
+	width: 6px;
+	height: 6px;
+	margin-right: -0.2rem;
+	border-radius: 50%;
+	background: var(--ribbon-ink);
+}
+
+.projects__draft--ours {
+	--ribbon-ink: var(--compare-a);
+}
+
+.projects__draft--theirs {
+	--ribbon-ink: var(--compare-b);
+}
+
+.projects__draft--ours .projects__draft-dot,
+.projects__draft--theirs .projects__draft-dot {
+	display: block;
+}
+
+.projects__draft-rename {
+	flex: 1;
+	min-width: 6rem;
+	height: 1.45rem;
+	padding: 0 0.4rem;
+	box-sizing: border-box;
+	border: 1px solid var(--projects-divider);
+	border-radius: var(--projects-radius);
+	background: var(--projects-surface);
+	color: var(--projects-fg);
+	font: inherit;
+	font-size: 0.9rem;
+}
+
+.projects__draft:has(.projects__draft-rename) .projects__draft-pick {
+	padding-right: 0.3rem;
+}
+
+.projects__ribbon {
+	position: relative;
+	display: grid;
+	flex: none;
+	grid-template-columns: repeat(var(--cells, 1), 1fr);
+	width: var(--ribbon-width);
+	height: 6px;
+}
+
+.projects__ribbon-cell {
+	--ribbon-strength: 0;
+}
+
+.projects__ribbon-cell[data-level] {
+	background: var(--ribbon-ink, var(--projects-fg));
+	opacity: var(--ribbon-strength);
+}
+
+.projects__ribbon-cell[data-level="0"] {
+	--ribbon-strength: 0.07;
+}
+
+.projects__ribbon-cell[data-level="1"] {
+	--ribbon-strength: 0.28;
+}
+
+.projects__ribbon-cell[data-level="2"] {
+	--ribbon-strength: 0.55;
+}
+
+.projects__ribbon-cell[data-level="3"] {
+	--ribbon-strength: 0.9;
+}
+
+/* the versions not being compared, fainter */
+.projects__draft--other .projects__ribbon-cell[data-level] {
+	opacity: calc(var(--ribbon-strength) * 0.45);
+}
+
+/* from the ribbon it was copied from, down to where this one starts */
+.projects__ribbon-fork {
+	position: absolute;
+	bottom: 100%;
+	width: 1px;
+	background: var(--projects-divider);
+	pointer-events: none;
+}
+
+.projects__draft-actions {
+	position: absolute;
+	top: 0;
+	right: 0.2rem;
+	bottom: 0;
+	display: none;
+	align-items: center;
+	gap: 2px;
+}
+
+.projects__draft:hover .projects__draft-actions,
+.projects__draft:focus-within .projects__draft-actions,
+.projects__draft--menu .projects__draft-actions {
+	display: flex;
+}
+
+@media (hover: none) {
+	.projects__draft-actions {
+		display: flex;
+	}
+}
+
+.projects__draft-action {
+	display: grid;
+	place-items: center;
+	width: 1.35rem;
+	height: 1.35rem;
+	padding: 0;
+	border: 1px solid var(--projects-surface-edge);
+	border-radius: var(--projects-radius);
+	background: var(--projects-surface);
+	color: var(--projects-secondary);
+}
+
+.projects__draft-action:hover,
+.projects__draft-action:focus-visible,
+.projects__draft-action[aria-expanded="true"] {
+	border-color: var(--projects-divider);
+	background: var(--projects-field);
+	color: var(--projects-fg);
+	outline: none;
 }
 
 /* inside the card: the files, and the panels on the same field */

@@ -80,6 +80,8 @@ export type DraftEntry = {
   name: string;
   // The nearest draft it was forked off that's still listed; null is main.
   parent: AutomergeUrl | null;
+  // When it was forked, in Unix seconds, if its first change says.
+  created?: number;
 };
 
 export type MergeEntry = {
