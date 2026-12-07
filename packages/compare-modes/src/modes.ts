@@ -22,17 +22,22 @@ export const Stacked: CompareModeImplementation = {
 type Mix = { mix: number };
 
 // B lies over A and shows as the mix moves towards it. A stays the one that
-// takes the pointer. One mix for the whole workspace.
+// takes the pointer. One mix for the whole workspace. B's slot is
+// see-through: a view over A paints its own background where it should hide
+// A (all of it, to fade from one to the other), and may leave some of A
+// showing, such as what A draws of both versions itself.
 export const OnionSkin: CompareModeImplementation<Mix> = {
   options: { mix: 0.5 },
   scope: "workspace",
   compose(slots, options) {
     const restore = overlay(slots);
+    const clear = style(slots.b, { background: "transparent" });
     const apply = ({ mix }: Mix) => (slots.b.style.opacity = String(mix));
     apply(options.current());
     const stop = options.subscribe(apply);
     return () => {
       stop();
+      clear();
       restore();
     };
   },
