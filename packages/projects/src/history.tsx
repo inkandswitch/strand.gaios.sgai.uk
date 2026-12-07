@@ -369,6 +369,7 @@ export function HistoryPanel(props: {
 			fallback={
 				<OneHistory
 					entries={(singleEntries() ?? []).filter(entry => inScope()(entry))}
+					all={singleEntries() ?? []}
 					overlay={props.overlays.checkedOut}
 					at={props.overlays.at}
 					range={
@@ -530,6 +531,8 @@ function itemsOf(entries: HistoryEntry[], now: number): Item[] {
 function OneHistory(
 	props: SentenceProps & {
 		entries: HistoryEntry[]
+		/** the whole history, `entries` being those of it in scope */
+		all: HistoryEntry[]
 		overlay: Overlay
 		at: At
 		range: {top: At; bottom: At} | undefined
@@ -542,10 +545,19 @@ function OneHistory(
 	// working copy. Below the last there's nothing to name.
 	const count = () => props.entries.length
 	const pointAt = (gap: number): At => (gap === 0 ? null : props.entries[gap]?.id ?? null)
+	// Where each entry of the whole history is in it, newest first.
+	const positions = createMemo(() => new Map(props.all.map((entry, i) => [entry.id, i])))
 	const gapOf = (at: At): number | undefined => {
 		if (at === null) return 0
 		const index = props.entries.findIndex(entry => entry.id === at)
-		return index < 0 ? undefined : index
+		if (index >= 0) return index
+		// Out of scope: picked in a wider history, of a change to none of what's
+		// shown. Here, the version after it is the one after the newest shown
+		// change at or before it: the gap above the first one older than it.
+		const position = positions().get(at)
+		if (position === undefined) return undefined
+		const older = props.entries.findIndex(entry => (positions().get(entry.id) ?? -1) > position)
+		return older < 0 ? count() : older
 	}
 	const labelOf = (gap: number) => (gap === 0 ? "now" : clock(props.entries[gap].time))
 
