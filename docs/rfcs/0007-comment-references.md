@@ -6,7 +6,7 @@ This RFC adds the `patchwork:ref-view` plugin type, the `comments:create`
 selector, and the `patchwork:show-comments` event. A `patchwork:ref-view`
 plugin describes and previews what a comment thread refers to, such as a
 range of text or a region of an image, so that a comments sidebar can list
-threads across a project, including threads on documents that aren't open.
+threads across a collection, including threads on documents that aren't open.
 `comments:create` lets any tool start a thread, and `patchwork:show-comments`
 lets any tool open the sidebar on a thread.
 
@@ -17,7 +17,7 @@ such as a range of text (a sub-handle with two cursors) or an image region.
 Only the tool that created a ref knows how to show it, and that tool is only
 running while its document is open.
 
-GAIOS shows the comments of a whole project, or of the documents that are
+GAIOS shows the comments of a whole collection, or of the documents that are
 visible, in one sidebar. For each thread, the sidebar needs to say what the
 thread is about, for example a quote of the commented text or a thumbnail of
 the image region, without opening the document's tool. It also needs to
@@ -106,9 +106,9 @@ element.dispatchEvent(
 `comments:create { refs }` asks the frame to create a thread about `refs`.
 In GAIOS, the frame:
 
-1. Stores the thread in the project's root document, under
+1. Stores the thread in the collection's root document, under
    `@comments.threads`, through the checked-out draft's repo. Every
-   thread in a project is kept there, whichever document it's about.
+   thread in a collection is kept there, whichever document it's about.
 2. Adds a draft comment by the signed-in contact.
 3. Opens the comments sidebar on the thread.
 4. Answers the thread's URL.
@@ -134,9 +134,9 @@ date when the target is edited, and can't say when the target was deleted.
 A ref view reads the target as it is now.
 
 **Store each thread in the commented document.** This is how
-patchwork-pkg-base stores threads. Listing every thread in a project then
+patchwork-pkg-base stores threads. Listing every thread in a collection then
 means opening every document. Storing all threads in the root document makes
-the project's comments one read. The refs still point into each document.
+the collection's comments one read. The refs still point into each document.
 
 **Let the sidebar open each document's tool to describe refs.** That loads a
 full tool for every commented document, and doesn't work for documents that

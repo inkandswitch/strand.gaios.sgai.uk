@@ -5,7 +5,8 @@
 This RFC adds the `patchwork:children` plugin type. A package registers a
 `patchwork:children` plugin for a datatype to list the documents that are part of the document.
 The children package defines the plugin type and provides the walk,
-`watchDocTree`, which finds all of a root's documents.
+`watchCollection`, which finds a collection: a root document and every
+document reached from it.
 
 ## Motivation
 
@@ -22,7 +23,9 @@ Currently we have no generic way to answer the question what are the children of
 | Term | Meaning |
 |---|---|
 | child | A document that belongs to another document, as that document's `patchwork:children` plugin reports it. |
-| walk | Visiting a root's documents: the root, its children, their children, and so on. |
+| root | The document a collection starts from. |
+| collection | A root and every document reached from it: its children, their children, and so on. |
+| walk | Visiting a collection's documents, starting at the root. |
 
 ## Interface
 
@@ -43,13 +46,13 @@ type DocEntry = {
   parent: AutomergeUrl | null     // the document it was reached from; null for the root
 }
 
-// Walks from `root`, finding each document with `repo.find`, and keeps the
-// result current.
-function watchDocTree(
+// Walks the collection from `root`, finding each document with `repo.find`,
+// and keeps the result current.
+function watchCollection(
   root: AutomergeUrl,
   repo: Pick<Repo, "find">,
   onChange?: () => void
-): DocTree
+): Collection
 ```
 
 A package registers the plugin like any other plugin:
@@ -88,8 +91,8 @@ no side effects.
 
 ### How the walk works
 
-The children package provides `watchDocTree(root, repo, onChange)`, which
-walks from `root` and keeps the result current:
+The children package provides `watchCollection(root, repo, onChange)`, which
+walks the collection from `root` and keeps the result current:
 
 1. The walk finds each document with `repo.find`. It calls every plugin whose
    `datatypes` include the document's `@patchwork.type` or `"*"`. If several
@@ -107,9 +110,9 @@ walks from `root` and keeps the result current:
 
 The walk only uses the repo's `find`, so anything with the same `find` works
 as the repo. The sidebar passes the app's repo. The draft provider (RFC 0002)
-passes its overlay repo, which reads through the checked-out draft, so the
-walk finds the documents as that draft has them. In a merge, for example,
-the walk sees a file that only the merge's source added.
+passes its draft repo, which reads through the checked-out draft, so the
+walk finds the collection as that draft has it. In a merge draft, for
+example, the walk sees a file that only the merge draft's source added.
 
 ### Registered plugins
 

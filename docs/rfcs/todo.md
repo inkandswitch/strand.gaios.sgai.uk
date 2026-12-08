@@ -5,7 +5,7 @@ Where the code doesn't yet do what an RFC describes, and what to change.
 ## RFC 0001: Document children
 
 The RFC puts the `patchwork:children` plugin type and the walk
-(`watchDocTree`) in a children package. They're still a module of the drafts
+(`watchCollection`) in a children package. They're still a module of the drafts
 package: [packages/drafts/src/children.ts](../../packages/drafts/src/children.ts).
 
 ### Decide first
@@ -54,7 +54,7 @@ package: [packages/drafts/src/children.ts](../../packages/drafts/src/children.ts
   `folder.tsx`). Make it ask the `patchwork:children` plugins instead, so a
   document like a tldraw board can show its children. The sidebar only
   loads children when a row is open, so it needs one level of children
-  (`childrenOf`), not a full `watchDocTree` walk.
+  (`childrenOf`), not a full `watchCollection` walk.
 
 ### Update the docs
 
@@ -88,6 +88,12 @@ The code still does.
   for the walk. The `members` fields of `JournalDoc`, `HistoryGroup` and
   `HistoryEntry` → `documents`. Stored journals need the same care as the
   draft index.
+- [ ] **document tree → collection** (RFC 0001). `watchDocTree` →
+  `watchCollection`, `DocTree` → `Collection`, and `walkDocTree` to match.
+  The drafts package's documents of a draft are the draft's collection.
+- [ ] **journal → collection journal** (RFC 0003). `JournalDoc` →
+  `CollectionJournalDoc`, and its `@patchwork` type → `"collection-journal"`.
+  Stored journals need the same care as the draft index.
 - [ ] **parent → draftedFrom** (RFC 0002). The `parent` field of the stored
   draft and of `DraftEntry`, and the argument of `draft:create`. Stored
   drafts need the same care as the draft index. `DocEntry.parent` stays: it's
@@ -111,9 +117,10 @@ The code still does.
   - Remove the provider's selectors: `drafts` and `draft:checkout` become
     `getDraftContext`, `watchDraftContext` and `checkout`, which call the
     draft repo directly.
-  - Export `repoForDraft(repo, draft, at)` from the drafts package. It
-    returns the provider's reader for `draft` (`readerFor` and
-    `holdReader`), released by `dispose()`.
+  - Export `repoForDraft(repo, draft)` from the drafts package, with the
+    `collectionHeads` argument RFC 0003 adds. It returns the provider's
+    reader for `draft` (`readerFor` and `holdReader`), released by
+    `dispose()`.
   - Move file (`draft-diff.ts`), projects (`folder-panel.tsx`), sideboard
     (`changes.ts`) and CatColab's gaios package (`compare.tsx`) to
     `repoForDraft`, then remove `descriptorFor`, `HandleDescriptor` and the
@@ -128,7 +135,8 @@ The code still does.
   targets, `draftedFrom`, and the `draft` of journal messages, history
   groups and history entries.
   - The draft index gets `main`, and lists main in `drafts`. Main's journal
-    moves from `DraftIndex.history` to main's `DraftDoc.history`.
+    moves from `DraftIndex.history` to main's draft (see `HasHistory` under
+    RFC 0003).
   - The provider creates the draft index and main's draft when it's mounted
     on a root without one, not at the first `draft:create`.
   - When two draft indexes were made concurrently, join them (RFC 0002).
@@ -152,13 +160,31 @@ The code still does.
   the provider into the draft repo, so each draft repo records the edits
   made through it: in an isolated realm, and through `repoForDraft`. Today
   only the provider records, and only for the checked-out draft.
-- [ ] **Points are journal heads.** `at` becomes the draft journal's heads
-  (`UrlHeads`), and `HistoryEntry.id` becomes `heads`: the last record of
-  each of the entry's groups. Links that carry an old `at=<id>` need to be
-  read or dropped.
+- [ ] **Collection heads replace points.** `at` becomes `collectionHeads`:
+  the heads of the draft's collection journal (`UrlHeads`, or `null` for the
+  current version). This covers the arguments of `checkout`,
+  `watchCollection` and `repoForDraft`, the provider's `collection-heads`
+  attribute, and `DraftContext.collectionHeads`. `HistoryEntry.id` becomes
+  `endHeads`: the last record of each of the entry's groups. Links
+  carry `heads=` instead of `at=<id>`; old links need to be read or dropped.
+  RFC 0005's comparison follows: `aCollectionHeads`, `bCollectionHeads`,
+  `against-collection-heads` and `compare-heads=`.
+- [ ] **Entries have start heads.** Add `HistoryEntry.startHeads`: the
+  heads of the records the entry's records depend on, leaving out the
+  entry's own, or empty for the entry with the collection journal's first
+  record. The
+  history view (`history.tsx`) compares an entry with the next older
+  entry's `id`; compare `startHeads` with `endHeads` instead.
 - [ ] **No derived history.** Remove the entries derived from documents'
   changes in `overlay-history.ts`, and the time-based reading of a point.
-- [ ] **Complete first record.** Main's journal starts with a record of
-  every root document's heads, and the recorder stores a document's heads
-  when an edit makes it part of the root. Existing journals need that first
-  record added.
+  History starts with the collection journal.
+- [ ] **Complete first record.** Main's collection journal starts with a
+  record of every document's heads in the collection, and the recorder
+  stores a document's heads when it joins the collection. Existing journals
+  need that first record added.
+- [ ] **`HasHistory`.** Replace `HistoryRefs` and the optional `history`
+  fields with `collectionJournalUrl` and `historyGroupsUrl` on every draft
+  document, created with the draft.
+- [ ] **No journal message.** `writeRecord` stops writing `JournalMessage`
+  as the change message: nothing reads it. The draft still goes into the
+  history group.

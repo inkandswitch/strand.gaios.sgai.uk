@@ -35,8 +35,8 @@ way, so the interface needs no special case for it.
 
 | Term | Meaning |
 |---|---|
-| root | The document the draft index is attached to, all its children are part of the draft (RFC 0001). |
-| draft | A version of the root's documents that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. |
+| root | The document the draft index is attached to. A draft covers the root's collection: the root and all its children (RFC 0001). |
+| draft | A version of a collection that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. |
 | main | A draft that represents the original version of the document, the draft doesn't contain any clones, it's just there to keep the interface uniform. |
 | merge draft | A draft that reads as one draft (its source) merged into another (its target). Either can be main. A merge draft can be published, which lists it in the draft index for others to find. |
 | draft index | The document that lists a root's drafts, and its published merge drafts, and says which draft is main. The root links to it. |
@@ -65,7 +65,6 @@ type DraftDoc = {
   name?: string                   // when absent, main is called "Main" and other drafts "Draft"
   draftedFrom: AutomergeUrl | null  // the draft it was created from; null for main
   clones: Record<AutomergeUrl, CloneEntry>
-  history?: HistoryRefs           // the draft's journal (RFC 0003)
 }
 
 type MergeDraftDoc = {
@@ -129,7 +128,7 @@ function checkout(repo: Repo, draft: AutomergeUrl): Promise<boolean>
 
 // Reading
 function watchDrafts(repo: Repo, onChange: (drafts: DraftList) => void): () => void
-function watchDraftDocuments(
+function watchCollection(
   repo: Repo,
   draft: AutomergeUrl,
   onChange: (documents: DocEntry[]) => void,
@@ -147,9 +146,10 @@ function publishMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolea
 function acceptMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
 ```
 
-RFC 0003 adds `watchHistory`, and points in a draft's history: an `at`
-argument to `checkout`, `watchDraftDocuments` and `repoForDraft`, an `at`
-attribute on the provider, and `DraftContext.at`. RFC 0004 adds
+RFC 0003 adds `watchHistory`, and collection heads: a `collectionHeads`
+argument to `checkout`, `watchCollection` and `repoForDraft`, a
+`collection-heads` attribute on the provider, and
+`DraftContext.collectionHeads`. RFC 0004 adds
 `watchConflicts`.
 
 - `watch…` functions call `onChange` with the current value, then on every
@@ -185,7 +185,7 @@ type MergeDraftEntry = {
   published: boolean
 }
 
-// One of the root's documents, as a draft has it (RFC 0001's DocEntry).
+// One of the collection's documents, as a draft has it (RFC 0001's DocEntry).
 type DocEntry = {
   url: AutomergeUrl               // the same in every draft
   heads: UrlHeads                 // the version this draft reads
@@ -202,8 +202,8 @@ type DocEntry = {
    draft index lists the root's drafts and published merge drafts, and says
    which draft is main.
 2. **Main.** Main is stored like any other draft, and can be renamed, merged
-   into and merged from. Its documents are the root's documents themselves,
-   so it never copies them, and anything that reads the root without a draft
+   into and merged from. Its documents are the collection's documents
+   themselves, so it never copies them, and anything that reads the root without a draft
    provider (a link, sync, another tool) reads main. Main is checked out
    when no draft is named, and it can't be deleted.
 3. **Reading and copying.** Drafts and merge drafts are stored differently
@@ -211,8 +211,8 @@ type DocEntry = {
    each document is read, and a document is copied into the draft the first
    time the draft writes to it.
 4. **Provider and helpers.** The draft provider sets the repo of the
-   components inside it to a draft repo, which resolves the root's documents
-   to the checked-out draft's version and holds which draft is checked out.
+   components inside it to a draft repo, which resolves the collection's
+   documents to the checked-out draft's version and holds which draft is checked out.
    Checking out, listing, creating, renaming, deleting and merging drafts
    are done by helper functions that take the draft repo. To read another
    draft's version of a document, a view uses `repoForDraft`.
@@ -235,10 +235,10 @@ for, but reads and writes the checked-out draft's version:
 - **Copy on first write.** On the first write to a document, the draft repo
   copies it into a new document, records the copy in `clones`, points the
   handle at the copy, and applies the change there. A draft only stores the
-  documents it changed. Main has no `clones`: its documents are the root's
-  documents.
-- **Other documents.** Only the root's documents are copied. A write to any
-  other document, such as a contact or an account, goes to that document.
+  documents it changed. Main has no `clones`: its documents are the
+  collection's documents themselves.
+- **Other documents.** Only the collection's documents are copied. A write
+  to any other document, such as a contact or an account, goes to that document.
 - **Merge drafts in memory.** A merge draft's merged version is an
   in-memory handle that isn't stored or synced. It's only saved when
   something writes to it, so reading a merge draft writes nothing.
@@ -252,8 +252,9 @@ for, but reads and writes the checked-out draft's version:
 - **Concurrent copies.** If two clients copy the same document into a draft
   before they see each other's copy, `clones` keeps one of them, and the
   draft repo merges the other into it.
-- **Nested roots.** A document that has a draft index of its own is read as
-  a plain document. Only the root's drafts apply.
+- **Nested collections.** A document in the collection that has a draft
+  index of its own is read as a plain document. Only the root's drafts
+  apply.
 - **Isolated tools.** A component in another realm, such as an isolated
   tool, can't be given the draft repo. Its realm builds its own draft repo
   over that realm's repo, and keeps its checkout in step with the
@@ -277,11 +278,11 @@ repo reads the checked-out draft (see the table above).
 
 ### A draft's documents
 
-`watchDraftDocuments(repo, draft, onChange)` works for any draft, not
-only the checked-out one. It lists the root's documents in walk order
+`watchCollection(repo, draft, onChange)` works for any draft, not only the
+checked-out one. It lists the collection's documents in walk order
 (RFC 0001), and calls `onChange` again when the documents or any of their
-heads change. It walks the root with RFC 0001's children plugins, so they
-must be loaded in the caller's realm.
+heads change. It walks the collection with RFC 0001's children plugins, so
+they must be loaded in the caller's realm.
 
 A draft marks a document `changed` when the draft has changed it since the
 draft was created: its copy reads different heads than `clonedAt`, or the
@@ -382,10 +383,7 @@ index. Main can't be deleted: `deleteDraft` returns `false` for it.
 
 ## Implementation
 
-The code still uses the earlier names: overlay for draft, workspace for draft
-index, member for one of the root's documents, and parent for draftedFrom.
-Main isn't stored as a draft yet: the code names it `null`. See
-[todo.md](todo.md).
+The code doesn't match this RFC yet. See [todo.md](todo.md).
 
 - Types: [packages/drafts/src/overlay-types.ts](../../packages/drafts/src/overlay-types.ts)
 - Provider: [packages/drafts/src/providers/OverlayProvider.ts](../../packages/drafts/src/providers/OverlayProvider.ts)

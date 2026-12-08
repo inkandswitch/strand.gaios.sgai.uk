@@ -2,16 +2,22 @@
 
 ## Summary
 
-This RFC defines the history of a draft (RFC 0002): a list
-of entries, each a group of edits to the root's documents, and points, which
-name a version of the whole root by the heads of the draft's journal. Each
-draft stores its history in two documents, a journal and a history groups
-document. A helper function, `watchHistory`, reads the entries, and the
-RFC 0002 helpers that read the root's documents take a point.
+This RFC defines the history of a draft (RFC 0002) across all of its
+documents. Each draft creates two documents for the history:
+
+- A collection journal, which gets a record of the documents' heads for
+  every edit, in the order the edits were made. The collection journal's
+  heads name a state of the whole collection, called collection heads.
+- A history groups document, which groups the collection journal's records
+  by person and time into the entries that are shown to people.
+
+A new draft starts with copies of both from the draft it was drafted from.
+The helper `watchHistory` reads a draft's entries, and the RFC 0002 helpers
+that read the collection take collection heads.
 
 ## Motivation
 
-Automerge records the history of each document separately. This leads to two
+Automerge records a very granular history per document. This leads to two
 problems:
 
 **History across documents.** When multiple documents are edited together the
@@ -21,15 +27,18 @@ show a history where file B was edited before file A.
 
 Automerge can't line the documents up. Their changes are placed by their
 authors' clocks, so edits made at the same time in different documents can't
-be ordered exactly. So as a workaround we create *a journal document* that
-records a history of the heads across all documents to preserve the correct
-order.
+be ordered exactly. So as a workaround we create *a collection journal
+document* that records a history of the heads across all documents to
+preserve the correct order.
 
-**Changes are very granular.** Automerge records each keystroke as a change,
-so a document's history is too fine to show to a person. Edits need to be
-grouped into entries that match how people work: a stretch of editing by one
-person, across documents. Because it's expensive to compute the groups for a large document we create a  *history groups document* which groups the journal's
-records by person and time.
+**History is very large.** Automerge records each keystroke as a change,
+so a document's history is too fine to show to a person. We need to group
+changes into bigger chunks (for exampe group changes that happend within a
+10 minute window) to make it easier to navigate. Because it's expensive to
+compute the groups for a large document we create a  *history groups
+document* which groups the collection journal's records by actor and time.
+The groups are stored per actor so concurrent actors each write their own
+group.
 
 A new draft starts with copies of both documents from the draft it was
 drafted from, so two drafts share their history up to where they diverged.
@@ -38,35 +47,32 @@ drafted from, so two drafts share their history up to where they diverged.
 
 | Term | Meaning |
 |---|---|
-| journal | A document with one change per edit. Each change records the heads of the documents that the edit touched. |
-| record | One change in a journal. It stores the heads of the documents that an edit touched. |
+| collection journal | A document with one change per edit. Each change records the heads of the documents that the edit touched. |
 | history group | Consecutive records by one actor, with no gap longer than ten minutes. |
 | history entry | What `watchHistory` returns: history groups from one or more actors, merged where they are no more than ten minutes apart. |
-| point | A version of the whole root, named by heads of the draft's journal. The journal at those heads holds every document's heads. |
-| current version | A draft without a point: what it reads now. Named by `null` wherever a point is named. |
+| collection heads | A state of the whole collection, named by heads of the draft's collection journal. The collection journal at those heads holds every document's heads. |
+| current version | A draft without collection heads: what it reads now. Named by `null` wherever collection heads are named. |
 
 ## Interface
 
 ### Stored documents
 
-Each draft's journal is linked from the draft (`DraftDoc.history`). Merge
-drafts have no journal.
+Every draft document (RFC 0002) links to its collection journal and its
+history groups document. Merge drafts have no collection journal.
 
 ```ts
-type HistoryRefs = { journal: AutomergeUrl; groups: AutomergeUrl }
+// On every DraftDoc.
+type HasHistory = {
+  collectionJournalUrl: AutomergeUrl
+  historyGroupsUrl: AutomergeUrl
+}
 
-type JournalDoc = {
-  "@patchwork": { type: "journal" }
+type CollectionJournalDoc = {
+  "@patchwork": { type: "collection-journal" }
   // Each document's heads, as of the latest record that touched it.
   documents: Record<AutomergeUrl, { heads: Record<string, true> }>
   // The contact behind each actor that wrote a record.
   authors: Record<string, AutomergeUrl>
-}
-
-// Each record's change message, as JSON.
-type JournalMessage = {
-  draft: AutomergeUrl             // where the edit was made
-  mergeDraft?: AutomergeUrl       // set on the record written when a merge draft is accepted
 }
 
 type HistoryGroupsDoc = {
@@ -90,22 +96,22 @@ type HistoryGroup = {
 Heads are stored as sets (`Record<string, true>`), so records written at the
 same time by different actors merge into a version that contains both.
 
-### Points
+### Collection heads
 
 ```ts
-// Heads of the draft's journal, or null for the current version.
-type At = UrlHeads | null
+// Heads of the draft's collection journal, or null for the current version.
+type CollectionHeads = UrlHeads | null
 ```
 
-RFC 0002's helpers and provider take a point:
+RFC 0002's helpers and provider take collection heads:
 
-| Where | With `at` |
+| Where | With `collectionHeads` |
 |---|---|
-| `checkout(repo, draft, at?)` | Checks out `draft` at the point. |
-| `watchDraftDocuments(repo, draft, onChange, at?)` | Lists the root's documents at the point. |
-| `repoForDraft(repo, draft, at?)` | Reads `draft` at the point. Its handles are read-only. |
-| the provider's `at` attribute | The point to check out first. |
-| `DraftContext.at` | The point that's checked out. |
+| `checkout(repo, draft, collectionHeads?)` | Checks out `draft` at the collection heads. |
+| `watchCollection(repo, draft, onChange, collectionHeads?)` | Lists the collection's documents at the collection heads. |
+| `repoForDraft(repo, draft, collectionHeads?)` | Reads `draft` at the collection heads. Its handles are read-only. |
+| the provider's `collection-heads` attribute | The collection heads to check out first. |
+| `DraftContext.collectionHeads` | The collection heads that are checked out. |
 
 ### Helper functions
 
@@ -120,7 +126,8 @@ function watchHistory(
 ): () => void
 
 type HistoryEntry = {
-  heads: UrlHeads                 // the journal's heads at the end of the entry: the point to check out
+  startHeads: UrlHeads            // the collection journal's heads before the entry's first record
+  endHeads: UrlHeads              // the collection journal's heads after its last record: what to check out
   draft: AutomergeUrl             // where its edits were made
   start: number                   // Unix seconds, of its first edit
   time: number                    // Unix seconds, of its latest edit
@@ -133,39 +140,35 @@ type HistoryEntry = {
 
 ### Recording
 
-The draft repo writes a record for each edit made through it, in whichever
-realm it runs. That includes a repo from `repoForDraft`, which records in
-its own draft's journal.
+The draft repo writes a record in its draft's collection journal for each
+edit made through it.
 
-- It watches the documents its draft writes to: its own version of each
-  document (RFC 0002).
-- A change to one of them by the repo's actor, which touches more
-  than the `@patchwork` key, becomes one record. The record stores the
-  document's new heads in `documents`, is timestamped with the edit's time, and
-  has `{ draft }` as its message.
-- When an edit makes a document one of the root's documents, for example by
-  linking it from a folder, its record also stores that document's heads.
-- Edits that sync in from other clients write nothing. Those clients write
-  their own records. Opening or reading a document writes nothing.
-- Nothing is recorded by a repo at a point, which is read-only, or by a
-  repo on a merge draft. A merge draft's edits are recorded when it's
-  accepted.
-- Each record extends the actor's latest history group, or starts a new one
-  after a gap of more than ten minutes. An actor only writes its own groups,
-  so two clients never write the same group.
+- A record stores the edited document's new heads.
+- If an edit adds a document to the collection, the record stores
+  that document's heads at the time it was added.
+- A record's time is the time of the edit, stored as the time of the
+  journal change.
+- Edits that only change the `@patchwork` key are not recorded.
+- Edits synced in from other clients are not recorded. Each client records
+  its own edits.
+- A repo on a merge draft records nothing. The merge draft's edits are
+  recorded when it's accepted.
+- Each record is added to the actor's latest history group. If the actor's
+  previous record is more than ten minutes old, a new group starts.
+- Each actor writes only its own groups.
 
-### Journals of drafts and merge drafts
+### Collection journals of drafts and merge drafts
 
-- **Journal per draft.** Every draft has a journal from when it's created. A
-  new draft's journal and groups are copies of those of the draft it's
-  drafted from, so two drafts share their records up to where they diverged.
-  Main's starts when the provider creates main (RFC 0002), with one record
-  that stores the heads of every one of the root's documents.
+- **Collection journal per draft.** Every draft has a collection journal
+  from when it's created. A new draft's collection journal and groups are
+  copies of those of the draft it's drafted from, so two drafts share their
+  records up to where they diverged. Main's starts when the provider creates
+  main (RFC 0002), with one record that stores the heads of every one of the
+  collection's documents.
 - **Accepting a merge draft.** `acceptMergeDraft` merges the source's
-  journal and groups into the target's. It then writes one record with every
-  document's merged heads, with `mergeDraft` set in the message. Merging
-  makes no edit of its own for the recorder to see, so this record is what
-  marks it.
+  collection journal and groups into the target's. It then writes one record
+  with every document's merged heads. Merging makes no edit of its own for
+  the recorder to see, so this record is what marks it.
 
 ### Reading the history
 
@@ -175,59 +178,73 @@ not only the checked-out one.
 
 - History groups from the draft's groups document are combined into
   entries. Groups from different actors that are no more than ten minutes
-  apart become one entry. An entry's `heads` are the last record of each of
-  its groups.
-- History starts when the draft's journal does. Edits made before it are
-  not listed. A merge draft has no journal, so it has no entries.
-- Because a draft's journal starts as a copy of the one it was drafted from,
-  two drafts list the same entries, with the same heads, up to where they
-  diverged.
+  apart become one entry.
+- An entry's `endHeads` are the last record of each of its groups. Its
+  `startHeads` are the heads of the records that the entry's records depend
+  on, leaving out the entry's own records. When two actors' groups in one
+  entry interleave, one group's first record can depend on the other
+  group's records, so the first records' parents alone aren't enough. The
+  entry's changes are the difference between the two, which
+  RFC 0005 shows by comparing the draft at `startHeads` with the draft at
+  `endHeads`.
+- An entry's `startHeads` are not always the `endHeads` of the entry listed
+  below it. Records that sync in late, for example from someone who edited
+  offline, and records joined in by `acceptMergeDraft` don't descend from
+  the entries next to them in the list. Comparing with the entry below
+  would show that entry's changes as undone.
+- The entry that holds the collection journal's first record has empty
+  `startHeads`. At empty heads the collection has no documents, so the
+  first entry shows every document as added.
+- History starts when the draft's collection journal does. Edits made before
+  it are not listed. A merge draft has no collection journal, so it has no
+  entries.
+- Because a draft's collection journal starts as a copy of the one it was
+  drafted from, two drafts list the same entries, with the same collection
+  heads, up to where they diverged.
 
-### Checking out a point
+### Checking out collection heads
 
-A draft checked out at a point reads each document at the heads that the
-draft's journal, at the point's heads, stores for it. It's read-only.
-Nothing is copied or written.
+A draft checked out at collection heads reads each document at the heads
+that the draft's collection journal, at those collection heads, stores for
+it. It's read-only. Nothing is copied or written.
 
-- Every document reached at the point has heads in the journal: the first
-  record stores them all, and later records store the heads of documents
-  that become part of the root.
-- `checkout` returns `false` for a merge draft with a point, and for heads
-  that aren't in the draft's journal.
+- Every document in the collection at those collection heads has heads in
+  the collection journal: the first record stores them all, and later
+  records store the heads of documents that become part of the collection.
+- `checkout` returns `false` for a merge draft with collection heads, and
+  for heads that aren't in the draft's collection journal.
 
 ## Alternatives considered
 
 **Derive the history from documents' changes.** This needs no stored
-documents, and would show edits from before the journal began. It places
-changes by their authors' clocks, so it can't name an exact version of the
-whole root, and it has to read every change of every document to group
-them.
+documents, and would show edits from before the collection journal began. It
+places changes by their authors' clocks, so it can't name an exact state of
+the whole collection, and it has to read every change of every document to
+group them.
 
-**One shared journal per root.** Drafts would have to filter it, and a draft
-that is never merged would leave records in main's history. A journal per
-draft, copied from the one it was drafted from, gives each draft its own
-history and still shares the common part.
+**One shared collection journal per collection.** Drafts would have to
+filter it, and a draft that is never merged would leave records in main's
+history. A collection journal per draft, copied from the one it was drafted
+from, gives each draft its own history and still shares the common part.
 
-**Group entries when they are read, not when they are written.** Grouping
-on write keeps reading cheap: `watchHistory` reads a small groups document,
-not every record. Groups from different actors are still merged on read,
-because each actor writes only its own groups.
+**No history groups document.** `watchHistory` could build the history
+groups from the collection journal each time it reads. It would then have
+to read every record. With the groups document, each actor updates its own
+groups as it writes records, and `watchHistory` only reads that small
+document and combines the groups of different actors into entries.
 
 ## Open questions
 
-- Journals grow with every edit. Do they need to be compacted?
+- Collection journals grow with every edit. Do they need to be compacted?
 - Should a merge draft have its own history, for the edits made while it's
   reviewed?
 
 ## Implementation
 
-The code still keeps main's journal on the draft index, and names main
-`null`. The provider records history and answers `draft:history`. Points are
-named by an entry's newest record or change, and history from before the
-journal is derived from documents' changes. See [todo.md](todo.md).
+The code doesn't match this RFC yet. See [todo.md](todo.md).
 
 - Types: [packages/drafts/src/overlay-types.ts](../../packages/drafts/src/overlay-types.ts)
 - Recording: [packages/drafts/src/providers/history-recorder.ts](../../packages/drafts/src/providers/history-recorder.ts)
-- Journals and groups: [packages/drafts/src/journal.ts](../../packages/drafts/src/journal.ts)
-- Reading and points: [packages/drafts/src/providers/overlay-history.ts](../../packages/drafts/src/providers/overlay-history.ts),
+- Collection journals and groups: [packages/drafts/src/journal.ts](../../packages/drafts/src/journal.ts)
+- Reading and collection heads: [packages/drafts/src/providers/overlay-history.ts](../../packages/drafts/src/providers/overlay-history.ts),
   [packages/drafts/src/history.ts](../../packages/drafts/src/history.ts)

@@ -6,14 +6,14 @@ This RFC defines how two versions of a root are compared. The compare
 provider holds which two versions are compared, and nothing else. A view
 that shows a document finds the other version of that document through the
 draft provider (RFC 0002), opens it as an ordinary handle, and computes the
-difference itself. The RFC also defines how to find which of the root's
+difference itself. The RFC also defines how to find which of the collection's
 documents differ between two versions, and how a view shows a merge.
 
 ## Motivation
 
 People need to see what a draft changed compared with main, what changed
-between two points in history, and what a merge will do to its target. This
-applies to the whole project and to each document in it.
+between two collection heads in history, and what a merge will do to its
+target. This applies to the whole collection and to each document in it.
 
 In the previous interface, the compare provider did most of this work. It
 sent the other version's contents in messages (`compare:version`), told
@@ -32,9 +32,9 @@ versions are compared.
 
 | Term | Meaning |
 |---|---|
-| comparison | Two versions of the root, A and B. |
-| version A | The checked-out draft or main, at the checked-out point. The version that is worked on. |
-| version B | The version that A is compared with: a draft or main, at a point or not. |
+| comparison | Two versions of the collection, A and B. |
+| version A | The checked-out draft or main, at the checked-out collection heads. The version that is worked on. |
+| version B | The version that A is compared with: a draft or main, at collection heads or not. |
 | side | One version of one document in a comparison: A's or B's. |
 | before, after | In a merge, the target (before) and the merge (after). |
 | view | A tool that shows a document. In a comparison, each side can have its own view. |
@@ -49,17 +49,23 @@ provider with `<patchwork-view component="patchwork-compare-provider">`.
 | Attribute | Meaning |
 |---|---|
 | `against` | The draft to compare with first: a draft or merge URL, or `main` for the main draft. When absent, nothing is compared. |
-| `against-at` | The point in that draft's history to compare with (RFC 0003). |
+| `against-collection-heads` | The collection heads in that draft's history to compare with (RFC 0003). |
 
 | Selector | Kind | Answer |
 |---|---|---|
 | `compare` | stream | `Comparison` |
-| `compare:set { draft, at? }` | command | `true` |
+| `compare:set { draft, collectionHeads? }` | command | `true` |
 | `compare:clear` | command | `true` |
 
 ```ts
 type Comparison =
-  | { kind: "compare"; a: AutomergeUrl; b: AutomergeUrl; aAt: At; bAt: At }
+  | {
+      kind: "compare"
+      a: AutomergeUrl
+      b: AutomergeUrl
+      aCollectionHeads: CollectionHeads
+      bCollectionHeads: CollectionHeads
+    }
   | {
       kind: "merge"
       a: AutomergeUrl             // the merge (after)
@@ -89,19 +95,20 @@ messages.
 
 ### The compare provider
 
-- `compare:set { draft, at }` compares the checked-out version with
-  `draft` at `at`, or its current version when `at` is absent.
+- `compare:set { draft, collectionHeads }` compares the checked-out version
+  with `draft` at `collectionHeads`, or its current version when
+  `collectionHeads` is absent.
 - `compare:clear` stops comparing.
 - While a merge is checked out, the comparison is always the merge against
   its target, with `kind: "merge"`. `compare:set` and `compare:clear` answer
   `null` then. When the merge is no longer checked out, the previous
   comparison returns.
 - Comparing a version with itself (main or the same draft, at the same
-  point) compares nothing.
+  collection heads) compares nothing.
 - If B is a draft that's removed from the draft index, the provider stops
   comparing.
-- To compare two points in one draft's history, check out the draft at one
-  point (A) and compare with the same draft at the other point (B).
+- To compare two collection heads in one draft's history, check out the
+  draft at one (A) and compare with the same draft at the other (B).
 - `compare` doesn't answer until the draft provider's `status` is `ready`.
 
 ### Which documents differ
@@ -132,9 +139,10 @@ A view that wants to show a comparison does this:
 
 1. Opens its document as usual. That is its own side.
 2. Subscribes to `compare`, and to `drafts` to find which draft it's in
-   (`checkedOut` and `at`). The other side is whichever of A and B isn't its
-   own. To tell two points in one draft apart, compare `at` with `aAt`.
-3. Opens the other side with `repoForDraft(repo, draft, at).find(url)`. If
+   (`checkedOut` and `collectionHeads`). The other side is whichever of A and
+   B isn't its own. To tell two collection heads in one draft apart, compare
+   `collectionHeads` with `aCollectionHeads`.
+3. Opens the other side with `repoForDraft(repo, draft, collectionHeads).find(url)`. If
    `draft:documents` for the other side doesn't list the document, the
    document is missing there.
 4. Asks `compare-mode:view` which compare mode to draw (RFC 0006).
@@ -170,9 +178,9 @@ can be shared as a link:
 | Parameter | Meaning |
 |---|---|
 | `draft=<url>` | The checked-out draft. When absent, main. |
-| `at=<heads>` | The checked-out point: the journal's heads, as in an Automerge URL. When absent, the current version. |
+| `heads=<heads>` | The checked-out collection heads, as in an Automerge URL. When absent, the current version. |
 | `compare=<url>` or `compare=main` | Version B. `main` names the main draft. When absent, nothing is compared. |
-| `compare-at=<heads>` | B's point. When absent, B's current version. |
+| `compare-heads=<heads>` | B's collection heads. When absent, B's current version. |
 
 ## Alternatives considered
 
@@ -183,7 +191,7 @@ Opening a handle uses the code a view already has.
 **Let the compare provider compute changes.** This was `compare:changes`. A
 generic list of changes can't describe every datatype well, and each view
 already knows how to compute a difference for its own datatype. The lists
-of documents from `draft:documents` are enough for the project-level
+of documents from `draft:documents` are enough for the collection-level
 summary.
 
 **Send version names and colors in messages.** Names come from `drafts`,
@@ -205,7 +213,7 @@ doesn't change when the host renames or recolors versions.
 
 ## Open questions
 
-- Should the project-level comparison of document lists be a shared library,
+- Should the collection-level comparison of document lists be a shared library,
   so every host computes it the same way?
 - Should B be allowed to be a merge, to compare a merge with a draft?
 
