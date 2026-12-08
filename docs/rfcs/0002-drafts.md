@@ -10,7 +10,7 @@ so you can preview it before applying the merge.
 The RFC defines:
 
 - document format of drafts
-- draft provider which intercepts document lookup and provides the available drafts
+- draft provider which intercepts document lookup and edits to and in the checked out draft
 - helper functions for creating, merging, checking out drafts
 
 ## Motivation
@@ -35,11 +35,11 @@ way, so the interface needs no special case for it.
 
 | Term | Meaning |
 |---|---|
-| root | The document the draft provider is mounted on. Its documents are the ones reached from it (RFC 0001). |
-| draft | A version of the root's documents that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. Named by its URL. |
-| main | The draft whose documents are the root's documents themselves. Every root has one. It's stored and named like any other draft. |
+| root | The document the draft index is attached to, all its children are part of the draft (RFC 0001). |
+| draft | A version of the root's documents that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. |
+| main | A draft that represents the original version of the document, the draft doesn't contain any clones, it's just there to keep the interface uniform. |
 | merge draft | A draft that reads as one draft (its source) merged into another (its target). Either can be main. A merge draft can be published, which lists it in the draft index for others to find. |
-| draft index | The document that lists a root's drafts, main included, and its published merge drafts, and says which draft is main. The root links to it. |
+| draft index | The document that lists a root's drafts, and its published merge drafts, and says which draft is main. The root links to it. |
 
 Unless it says otherwise, "draft" in this RFC includes merge drafts.
 
@@ -85,37 +85,31 @@ type CloneEntry = {
 
 ### The draft provider
 
-The draft provider is a component that resolves the root's documents
-through the checked-out draft. You mount it on a root with
+The draft provider wraps around other patchwork-view elements. Any patchwork
+view that is rendered inside of it will resolve its documents in the context
+of the draft. You mount it on a root with
 `<patchwork-view component="patchwork-draft-provider">`:
 
 | Attribute | Meaning |
 |---|---|
 | `doc-url` | The root. Required. |
 | `draft` | The draft to check out first. When absent, main is checked out. |
-| `at` | The point in that draft's history to check out first (RFC 0003). |
 
 The provider sets `element.repo` to a draft repo, and every component
 inside the provider is handed that repo. Each of them reads the checked-out
-draft's version of each of the root's documents.
+draft's version if the document is in the draft. Documents that don't
+belong to the draft will be edited normally.
 
 The draft repo holds the context: the root, its draft index, and which
-draft is checked out, at which point. The provider answers no selectors.
+draft is checked out. The provider answers no selectors.
 Components read and change the context through the helpers below, which
 take the draft repo.
 
 ```ts
-// A draft or a merge draft, by its URL. Main is a draft too.
-type DraftRef = AutomergeUrl
-
-// A point in a draft's history (RFC 0003), or null for the current version.
-type At = string | null
-
 type DraftContext = {
   root: AutomergeUrl
   draftIndex: AutomergeUrl
-  checkedOut: DraftRef
-  at: At
+  checkedOut: AutomergeUrl
   status: "loading" | "ready" | "unavailable"
 }
 ```
@@ -129,38 +123,40 @@ in any realm whose repo has the documents.
 
 ```ts
 // The context
-function draftContext(repo: Repo): Promise<DraftContext>
+function getDraftContext(repo: Repo): Promise<DraftContext>
 function watchDraftContext(repo: Repo, onChange: (context: DraftContext) => void): () => void
-function checkout(repo: Repo, draft: DraftRef, at?: At): Promise<boolean>
+function checkout(repo: Repo, draft: AutomergeUrl): Promise<boolean>
 
 // Reading
 function watchDrafts(repo: Repo, onChange: (drafts: DraftList) => void): () => void
 function watchDraftDocuments(
   repo: Repo,
-  draft: DraftRef,
-  at: At,
+  draft: AutomergeUrl,
   onChange: (documents: DocEntry[]) => void,
 ): () => void
-function repoForDraft(repo: Repo, draft: DraftRef, at?: At): Repo & { dispose(): void }
+function repoForDraft(repo: Repo, draft: AutomergeUrl): Repo & { dispose(): void }
 
 // Drafts
-function createDraft(repo: Repo, draftedFrom: DraftRef): Promise<AutomergeUrl | null>
-function renameDraft(repo: Repo, draft: DraftRef, name: string): Promise<boolean>
-function deleteDraft(repo: Repo, draft: DraftRef): Promise<boolean>
+function createDraft(repo: Repo, draftedFrom: AutomergeUrl): Promise<AutomergeUrl | null>
+function renameDraft(repo: Repo, draft: AutomergeUrl, name: string): Promise<boolean>
+function deleteDraft(repo: Repo, draft: AutomergeUrl): Promise<boolean>
 
 // Merge drafts
-function createMergeDraft(repo: Repo, source: DraftRef, target: DraftRef): Promise<AutomergeUrl | null>
-function publishMergeDraft(repo: Repo, mergeDraft: DraftRef): Promise<boolean>
-function acceptMergeDraft(repo: Repo, mergeDraft: DraftRef): Promise<boolean>
+function createMergeDraft(repo: Repo, source: AutomergeUrl, target: AutomergeUrl): Promise<AutomergeUrl | null>
+function publishMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
+function acceptMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
 ```
 
-RFC 0003 adds `watchHistory`, and RFC 0004 adds `watchConflicts`.
+RFC 0003 adds `watchHistory`, and points in a draft's history: an `at`
+argument to `checkout`, `watchDraftDocuments` and `repoForDraft`, an `at`
+attribute on the provider, and `DraftContext.at`. RFC 0004 adds
+`watchConflicts`.
 
 - `watch…` functions call `onChange` with the current value, then on every
   change, and return a function that stops watching.
 - A function that can't do what it's asked returns `null` or `false`, and
   writes nothing.
-- `checkout(repo, draft, at)` changes the checkout of the draft repo it's
+- `checkout(repo, draft)` changes the checkout of the draft repo it's
   given. Every component that shares that repo moves with it. It returns
   `false` for a repo from `repoForDraft`, which always stays on its draft.
 - None of the other helpers check anything out, except `deleteDraft` and
@@ -243,14 +239,16 @@ for, but reads and writes the checked-out draft's version:
   documents.
 - **Other documents.** Only the root's documents are copied. A write to any
   other document, such as a contact or an account, goes to that document.
-- **Merge drafts in memory.** A merge draft's in-memory version lives in a
-  repo that doesn't store or sync. It's only saved when something writes to
-  it, so reading a merge draft writes nothing.
+- **Merge drafts in memory.** A merge draft's merged version is an
+  in-memory handle that isn't stored or synced. It's only saved when
+  something writes to it, so reading a merge draft writes nothing.
 - **Checkout.** `checkout` points every open handle at the new draft. Tools
   aren't mounted again.
 - **Loading.** Until the draft in the `draft` attribute is found, `find`
-  waits and `status` is `loading`. After 5 seconds, `status` becomes
-  `unavailable`. If the draft shows up later, it's still checked out.
+  waits. `status` follows automerge-repo's `findWithProgress` for the
+  draft's document: `loading`, then `ready`, or `unavailable` when no
+  storage or peer has it. If the draft shows up later, it's still checked
+  out.
 - **Concurrent copies.** If two clients copy the same document into a draft
   before they see each other's copy, `clones` keeps one of them, and the
   draft repo merges the other into it.
@@ -264,14 +262,13 @@ for, but reads and writes the checked-out draft's version:
 
 ### Reading another draft's version
 
-`repoForDraft(repo, draft, at)` returns a repo that stays on `draft`. Its
+`repoForDraft(repo, draft)` returns a repo that stays on `draft`. Its
 `find` reads `draft`'s version of each document the same way the provider's
 repo reads the checked-out draft (see the table above).
 
 - Checking out another draft doesn't move its handles.
 - A write copies the document into `draft` on its first write, as in the
   checked-out draft.
-- With `at`, its handles are read-only.
 - Call `dispose()` when you're done with it.
 - In an isolated tool, `repo` is that realm's draft repo, and the repo it
   returns is built in that realm too.
@@ -280,11 +277,11 @@ repo reads the checked-out draft (see the table above).
 
 ### A draft's documents
 
-`watchDraftDocuments(repo, draft, at, onChange)` works for any draft, not
+`watchDraftDocuments(repo, draft, onChange)` works for any draft, not
 only the checked-out one. It lists the root's documents in walk order
 (RFC 0001), and calls `onChange` again when the documents or any of their
-heads change. It walks the root with RFC 0001's children plugins, so they must be
-loaded in the caller's realm.
+heads change. It walks the root with RFC 0001's children plugins, so they
+must be loaded in the caller's realm.
 
 A draft marks a document `changed` when the draft has changed it since the
 draft was created: its copy reads different heads than `clonedAt`, or the

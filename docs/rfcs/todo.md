@@ -71,7 +71,7 @@ The code still does.
 - [ ] **overlay → draft.** A merge is a kind of draft.
   - `patchwork-overlay-provider` → `patchwork-draft-provider`, and its
     `overlay` attribute → `draft`
-  - `type Overlay` → `DraftRef`; `OverlaysState` → `DraftsState`
+  - `type Overlay` → `AutomergeUrl`; `OverlaysState` → `DraftContext`
   - Selectors: `overlays` → `drafts`, `overlay:checkout` →
     `draft:checkout`, `overlay:delete` → `draft:delete`, `overlay:members` →
     `draft:documents`, `overlay:history` → `draft:history`
@@ -109,7 +109,7 @@ The code still does.
     the host's draft repo in both directions. The drafts package's
     `OverlayRepo` only needs a repo, the root and the checkout.
   - Remove the provider's selectors: `drafts` and `draft:checkout` become
-    `draftContext`, `watchDraftContext` and `checkout`, which call the
+    `getDraftContext`, `watchDraftContext` and `checkout`, which call the
     draft repo directly.
   - Export `repoForDraft(repo, draft, at)` from the drafts package. It
     returns the provider's reader for `draft` (`readerFor` and
@@ -124,7 +124,7 @@ The code still does.
     read.
 
 - [ ] **Main is a stored draft.** Replace `null` for main with main's draft
-  URL everywhere: `DraftRef`, `MergeDoc` and `MergeEntry` sources and
+  URL everywhere: `type Overlay`, `MergeDoc` and `MergeEntry` sources and
   targets, `draftedFrom`, and the `draft` of journal messages, history
   groups and history entries.
   - The draft index gets `main`, and lists main in `drafts`. Main's journal
@@ -139,6 +139,10 @@ The code still does.
   - Views that check for `null`: the drafts picker, compare, the sideboard,
     and CatColab's gaios package.
 
+- [ ] **Loading status from automerge-repo.** Drop `LOAD_TIMEOUT_MS` in
+  `OverlayProvider.ts` and set `status` from `findWithProgress` on the
+  draft's document (RFC 0002).
+
 ## RFC 0003: History
 
 - [ ] **`watchHistory` replaces `draft:history`.** Export it from the drafts
@@ -148,3 +152,13 @@ The code still does.
   the provider into the draft repo, so each draft repo records the edits
   made through it: in an isolated realm, and through `repoForDraft`. Today
   only the provider records, and only for the checked-out draft.
+- [ ] **Points are journal heads.** `at` becomes the draft journal's heads
+  (`UrlHeads`), and `HistoryEntry.id` becomes `heads`: the last record of
+  each of the entry's groups. Links that carry an old `at=<id>` need to be
+  read or dropped.
+- [ ] **No derived history.** Remove the entries derived from documents'
+  changes in `overlay-history.ts`, and the time-based reading of a point.
+- [ ] **Complete first record.** Main's journal starts with a record of
+  every root document's heads, and the recorder stores a document's heads
+  when an edit makes it part of the root. Existing journals need that first
+  record added.

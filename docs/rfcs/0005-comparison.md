@@ -59,13 +59,13 @@ provider with `<patchwork-view component="patchwork-compare-provider">`.
 
 ```ts
 type Comparison =
-  | { kind: "compare"; a: DraftRef; b: DraftRef; aAt: At; bAt: At }
+  | { kind: "compare"; a: AutomergeUrl; b: AutomergeUrl; aAt: At; bAt: At }
   | {
       kind: "merge"
       a: AutomergeUrl             // the merge (after)
-      b: DraftRef                 // its target (before)
-      source: DraftRef
-      target: DraftRef
+      b: AutomergeUrl             // its target (before)
+      source: AutomergeUrl
+      target: AutomergeUrl
       published: boolean
     }
   | null                          // nothing is compared
@@ -170,9 +170,9 @@ can be shared as a link:
 | Parameter | Meaning |
 |---|---|
 | `draft=<url>` | The checked-out draft. When absent, main. |
-| `at=<id>` | The checked-out point. When absent, the current version. |
+| `at=<heads>` | The checked-out point: the journal's heads, as in an Automerge URL. When absent, the current version. |
 | `compare=<url>` or `compare=main` | Version B. `main` names the main draft. When absent, nothing is compared. |
-| `compare-at=<id>` | B's point. When absent, B's current version. |
+| `compare-at=<heads>` | B's point. When absent, B's current version. |
 
 ## Alternatives considered
 
