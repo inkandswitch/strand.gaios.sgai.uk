@@ -2,12 +2,12 @@
 
 ## Summary
 
-This RFC defines how two versions of a root are compared. The compare
-provider holds which two versions are compared, and nothing else. A view
-that shows a document finds the other version of that document through the
-draft provider (RFC 0002), opens it as an ordinary handle, and computes the
-difference itself. The RFC also defines how to find which of the collection's
-documents differ between two versions, and how a view shows a merge.
+This RFC defines how two drafts are compared. The compare provider holds
+which two drafts are compared, and nothing else. A view that shows a
+document opens the other draft's version of that document with
+`repoForDraft` (RFC 0002), as an ordinary handle, and computes the
+difference itself. The RFC also defines how to find which documents differ
+between two drafts, and how a view shows a merge.
 
 ## Motivation
 
@@ -32,10 +32,10 @@ versions are compared.
 
 | Term | Meaning |
 |---|---|
-| comparison | Two versions of the collection, A and B. |
-| version A | The checked-out draft or main, at the checked-out collection heads. The version that is worked on. |
-| version B | The version that A is compared with: a draft or main, at collection heads or not. |
-| side | One version of one document in a comparison: A's or B's. |
+| comparison | Two drafts compared with each other, A and B. |
+| version A | The checked-out draft. |
+| version B | The draft that A is compared with, as it is now or at a point in its history. |
+| side | A document as it is in A or in B. |
 | before, after | In a merge, the target (before) and the merge (after). |
 | view | A tool that shows a document. In a comparison, each side can have its own view. |
 
@@ -95,16 +95,14 @@ messages.
 
 ### The compare provider
 
-- `compare:set { draft, collectionHeads }` compares the checked-out version
-  with `draft` at `collectionHeads`, or its current version when
-  `collectionHeads` is absent.
+- `compare:set { draft, collectionHeads }` compares the checked-out draft
+  with `draft`, at `collectionHeads` if given.
 - `compare:clear` stops comparing.
 - While a merge is checked out, the comparison is always the merge against
   its target, with `kind: "merge"`. `compare:set` and `compare:clear` answer
   `null` then. When the merge is no longer checked out, the previous
   comparison returns.
-- Comparing a version with itself (main or the same draft, at the same
-  collection heads) compares nothing.
+- Comparing a draft with itself at the same point shows nothing.
 - If B is a draft that's removed from the draft index, the provider stops
   comparing.
 - To compare two collection heads in one draft's history, check out the
@@ -126,7 +124,7 @@ URL:
 
 - A document contains changes when any document below it differs. Follow
   `DocEntry.parent` to find the documents above.
-- A change that was undone still reads as changed, because the heads differ.
+- A change that was undone still counts as changed, because the heads differ.
 - A document that is only in B has no title in A. To show its title, open it
   in B.
 - In a merge, the same comparison describes what the merge does to the
@@ -139,8 +137,8 @@ A view that wants to show a comparison does this:
 
 1. Opens its document as usual. That is its own side.
 2. Subscribes to `compare`, and to `drafts` to find which draft it's in
-   (`checkedOut` and `collectionHeads`). The other side is whichever of A and
-   B isn't its own. To tell two collection heads in one draft apart, compare
+   (`checkedOut` and `collectionHeads`). The other side is the draft the view
+   isn't showing. To tell two collection heads in one draft apart, compare
    `collectionHeads` with `aCollectionHeads`.
 3. Opens the other side with `repoForDraft(repo, draft, collectionHeads).find(url)`. If
    `draft:documents` for the other side doesn't list the document, the
@@ -162,7 +160,7 @@ When `compare.kind` is `"merge"`, a view also does this:
    is the opposite order from other comparisons.
 2. Keeps before read-only. Fixes go into the merge.
 3. Heads the sides "Before" and "After", in neutral colors, not in the
-   versions' colors.
+   drafts' colors.
 4. Marks changes against before, with `--compare-added` and
    `--compare-removed`.
 5. In modes that show one text, shows after, with what the merge does to
@@ -196,7 +194,7 @@ summary.
 
 **Send version names and colors in messages.** Names come from `drafts`,
 and colors from CSS variables. Removing them from messages means a view
-doesn't change when the host renames or recolors versions.
+doesn't change when the host renames or recolors drafts.
 
 ## Migration
 

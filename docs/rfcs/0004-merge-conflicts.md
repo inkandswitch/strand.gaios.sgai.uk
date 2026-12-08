@@ -3,12 +3,12 @@
 ## Summary
 
 This RFC adds the `patchwork:merge-conflicts` plugin type and the
-`merge:conflicts` selector. A package registers a `patchwork:merge-conflicts`
+`watchConflicts` helper. A package registers a `patchwork:merge-conflicts`
 plugin for a datatype to report the places where a merge of two versions
-probably isn't what either side meant. The draft provider (RFC 0002) runs
-these plugins for each of the root's documents in a merge, works out whether each conflict
-is resolved, and blocks `merge:accept` while any conflict is open. Nothing
-about conflicts is stored.
+probably isn't what either side meant. `watchConflicts` runs these plugins
+for each of the collection's documents in a merge draft (RFC 0002) and works
+out whether each conflict is resolved. `acceptMergeDraft` refuses while any
+conflict is open. Nothing about conflicts is stored.
 
 ## Motivation
 
@@ -27,19 +27,17 @@ Only the datatype can say where a result like this needs a person to
 decide. A text file needs a line-based check. A JSON document might need a
 check for concurrent writes to one key. Other datatypes need none.
 
-A merge must also show which conflicts are resolved, and how, to anyone who
-opens it, including after either input changes again.
+A merge draft must also show which conflicts are resolved, and how, to
+anyone who opens it, including after either input changes again.
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
-| auto | The source's and target's versions of a document merged by Automerge, with nothing else changed. Conflicts are found in auto. |
-| merged | The merge's version of a document: auto, plus any edits made in the merge. How each conflict was resolved is read from merged. |
-| conflict | A place in auto where a plugin reports that the source's and target's changes don't fit together. |
+| conflict | A place where a plugin reports that the source's and target's changes don't fit together. |
 | place | Where a conflict is: a path into the document, and in a text, a range between two Automerge cursors. |
-| open | A conflict that no edit in the merge has resolved. |
-| resolve | Edit a conflict's place in the merge. Taking a side writes that side's value at the place. |
+| open | A conflict that no edit in the merge draft has resolved. |
+| resolve | Edit a conflict's place in the merge draft. Taking a side writes that side's value at the place. |
 
 ## Interface
 
@@ -55,7 +53,7 @@ type MergeConflictsDescription = PluginDescription & {
 type FindConflicts = (versions: {
   source: Automerge.Doc<unknown>
   target: Automerge.Doc<unknown>
-  auto: Automerge.Doc<unknown>
+  auto: Automerge.Doc<unknown>   // source and target merged by Automerge, without the merge draft's edits
 }) => Conflict[]
 
 type Conflict = {
@@ -71,16 +69,19 @@ type Conflict = {
 type Place = { path: (string | number)[]; from?: string; to?: string }
 ```
 
-### Selector
+### Helper function
 
-The draft provider answers:
-
-| Selector | Kind | Answer |
-|---|---|---|
-| `merge:conflicts { merge }` | stream | `MergeConflicts` |
+The drafts package exports it with RFC 0002's helpers. Like them, it takes
+the draft repo.
 
 ```ts
-// Every conflict of the merge, by document. Empty when no plugin reports any.
+function watchConflicts(
+  repo: Repo,
+  mergeDraft: AutomergeUrl,
+  onChange: (conflicts: MergeConflicts) => void,
+): () => void
+
+// Every conflict of the merge draft, by document. Empty when no plugin reports any.
 type MergeConflicts = Record<AutomergeUrl, (Conflict & { state: ConflictState })[]>
 
 type ConflictState = "open" | "source" | "target" | "both" | "edited"
@@ -92,9 +93,10 @@ type ConflictState = "open" | "source" | "target" | "both" | "edited"
 
 - Find conflicts in `auto`, and return places that are valid in `auto`.
 - Use Automerge cursors for positions in text, not offsets. Cursors stay
-  valid in `merged`, which has all of auto's history, however much was
-  edited after. Name the characters just outside the conflict, which neither
-  side changed, so rewriting everything inside the place moves neither end.
+  valid in the merge draft's version of the document, which has all of
+  `auto`'s history, however much was edited after. Name the characters just
+  outside the conflict, which neither side changed, so rewriting everything
+  inside the place moves neither end.
 - Return each side's value as the datatype shows it: the text of the lines
   for text, or the value of the key for JSON. A view offers these values as
   the options for resolving the conflict, with `both` as a third option
@@ -103,22 +105,23 @@ type ConflictState = "open" | "source" | "target" | "both" | "edited"
 
 ### Which documents are checked
 
-- The provider only checks documents whose heads differ between the source
-  and the target, and whose datatype has a plugin.
+- `watchConflicts` only checks documents whose heads differ between the
+  source and the target, and whose datatype has a plugin.
 - A document whose datatype has no plugin merges as Automerge merges it, and
   reports nothing. This includes Automerge's own conflicts, concurrent
   writes to one key, where one value wins.
-- `merge:conflicts` answers for any merge, checked out or not, published
-  or not.
-- The answer is computed again 150 ms after either input or the merge
-  changes.
+- It works for any merge draft, checked out or not, published or not.
+- It calls `onChange` again 150 ms after the source, the target or the
+  merge draft changes.
+- Calls on the same draft repo for the same merge draft share one
+  computation.
 
 ### How a conflict was resolved
 
-The provider works out each conflict's state the same way for every
+`watchConflicts` works out each conflict's state the same way for every
 datatype:
 
-| Is there an edit in the merge that touches the place, made after every input change that touches it? | Value at the place in merged | State |
+| Is there an edit in the merge draft that touches the place, made after every input change that touches it? | Value at the place in the merge draft | State |
 |---|---|---|
 | No | Any | `open` |
 | Yes | The source's value | `source` |
@@ -126,31 +129,32 @@ datatype:
 | Yes | `both` | `both` |
 | Yes | Any other value | `edited` |
 
-- **Edits in the merge** are the changes that merged has and the source and
-  target don't. They are the complete record of resolutions, so nothing else
-  is stored.
+- **Edits in the merge draft** are the changes that the merge draft's
+  version has and the source and target don't. They are the complete record of resolutions, so
+  nothing else is stored.
 - **Touches** is read from `Automerge.diff`: a patch at the path, or inside
   the text between the cursors.
-- **After** means the merge's edit has the input's change in its history. If
-  either side changes the place again after it was resolved, the conflict is
-  open again.
+- **After** means the merge draft's edit has the input's change in its
+  history. If either side changes the place again after it was resolved, the
+  conflict is open again.
 - **Taking a side** means writing that side's value at the place in the
-  merge, even if auto already shows that value.
+  merge draft, even if Automerge's merge already shows that value.
 
 ### Accepting
 
-- `merge:accept` answers `null` while any conflict is open.
-- `merge:publish` works with open conflicts, so someone else can resolve
-  them.
+- `acceptMergeDraft` finds conflicts the same way as `watchConflicts`, and
+  returns `false` while any conflict is open.
+- `publishMergeDraft` works with open conflicts, so someone else can
+  resolve them.
 
 ### What a view does
 
-A view that shows a document in a merge subscribes to
-`merge:conflicts { merge }`, finds the entries for its document, and draws
-them. It offers the source's value, the target's value, and `both` where
-it's set, and allows editing as usual. To take an option, the view writes
-that value at the conflict's place through its handle on the merge's version
-of the document. The state updates from the next answer.
+A view that shows a document in a merge draft calls `watchConflicts` with
+its repo, finds the entries for its document, and draws them. It offers the
+source's value, the target's value, and `both` where it's set, and allows
+editing as usual. To take an option, the view writes that value at the
+conflict's place through its handle on the document. The state updates on
+the next call to `onChange`.
 
 ### Registered plugins
 
@@ -162,10 +166,10 @@ followed by the source's.
 
 ## Alternatives considered
 
-**Store conflicts and resolutions in the merge document.** Stored state can
+**Store conflicts and resolutions in the merge draft.** Stored state can
 go out of date when either input changes, and needs its own merge rules when
-two people resolve the same conflict. The merge's own changes already record
-every resolution, so the state is derived from them each time.
+two people resolve the same conflict. The merge draft's own changes already
+record every resolution, so the state is derived from them each time.
 
 **Give conflicts IDs.** An ID would have to be stored or derived from the
 content. A place made of cursors already identifies a conflict and stays
@@ -184,12 +188,12 @@ where they matter.
 
 - Should a plugin be able to report a conflict across documents, such as a
   file renamed in one version and edited in the other?
-- Should the answer include auto's and merged's values, so a view doesn't
-  have to read them itself?
+- Should the answer include each place's value in `auto` and in the merge
+  draft, so a view doesn't have to read them itself?
 - Is 150 ms the right delay for large merges?
 
 ## Implementation
 
 - Plugin type and states: [packages/drafts/src/conflicts.ts](../../packages/drafts/src/conflicts.ts)
-- Selector: [packages/drafts/src/providers/OverlayProvider.ts](../../packages/drafts/src/providers/OverlayProvider.ts)
+- Selector, until `watchConflicts` replaces it (see [todo.md](todo.md)): [packages/drafts/src/providers/OverlayProvider.ts](../../packages/drafts/src/providers/OverlayProvider.ts)
 - Text plugin: [packages/file/src/conflicts.ts](../../packages/file/src/conflicts.ts)

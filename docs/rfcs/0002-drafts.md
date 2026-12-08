@@ -38,7 +38,7 @@ way, so the interface needs no special case for it.
 | root | The document the draft index is attached to. A draft covers the root's collection: the root and all its children (RFC 0001). |
 | draft | A version of a collection that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. |
 | main | A draft that represents the original version of the document, the draft doesn't contain any clones, it's just there to keep the interface uniform. |
-| merge draft | A draft that reads as one draft (its source) merged into another (its target). Either can be main. A merge draft can be published, which lists it in the draft index for others to find. |
+| merge draft | A draft that shows the result of merging one draft (the source) into another (the target). Either can be main. A merge draft can be published, which lists it in the draft index for others to find. |
 | draft index | The document that lists a root's drafts, and its published merge drafts, and says which draft is main. The root links to it. |
 
 Unless it says otherwise, "draft" in this RFC includes merge drafts.
@@ -328,10 +328,11 @@ drafts are never marked.
   index. Edits already made in it are kept.
 - `acceptMergeDraft(repo, mergeDraft)` works on published and unpublished
   merge drafts. It:
-  1. Merges each document's merged version into the target's own version of
-     it: the target's copy, or for main the document itself.
-  2. Merges the source's journal into the target's (RFC 0003), and records
-     one entry in the target's journal with every document's new heads.
+  1. Merges the merge draft's version of each document into the target's
+     version: the target's copy, or for main the document itself.
+  2. Merges the source's collection journal into the target's (RFC 0003),
+     and records one entry in the target's collection journal with every
+     document's new heads.
   3. Removes the merge draft from the draft index. If the source isn't main,
      it also removes the source and every other merge draft the source is an
      input of.

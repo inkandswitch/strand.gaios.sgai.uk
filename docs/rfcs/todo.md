@@ -188,3 +188,13 @@ The code still does.
 - [ ] **No journal message.** `writeRecord` stops writing `JournalMessage`
   as the change message: nothing reads it. The draft still goes into the
   history group.
+
+## RFC 0004: Merge conflicts
+
+- [ ] **`watchConflicts` replaces `merge:conflicts`.** Export it from the
+  drafts package, built from the provider's conflict code and `conflicts.ts`,
+  and share one computation per draft repo and merge draft. `acceptMergeDraft`
+  finds conflicts itself and returns `false` while any is open. Move the
+  views that subscribe to `merge:conflicts` to it: file (`draft-diff.ts`),
+  projects (`header.tsx`) and sideboard (`changes.ts`). Then remove the
+  selector.

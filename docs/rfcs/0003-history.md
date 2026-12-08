@@ -50,8 +50,8 @@ drafted from, so two drafts share their history up to where they diverged.
 | collection journal | A document with one change per edit. Each change records the heads of the documents that the edit touched. |
 | history group | Consecutive records by one actor, with no gap longer than ten minutes. |
 | history entry | What `watchHistory` returns: history groups from one or more actors, merged where they are no more than ten minutes apart. |
-| collection heads | A state of the whole collection, named by heads of the draft's collection journal. The collection journal at those heads holds every document's heads. |
-| current version | A draft without collection heads: what it reads now. Named by `null` wherever collection heads are named. |
+| collection heads | A point in a draft's history, given as heads of its collection journal. |
+| current version | The draft as it is now. Written as `null` where collection heads are expected. |
 
 ## Interface
 

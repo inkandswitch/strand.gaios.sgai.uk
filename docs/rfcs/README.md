@@ -51,8 +51,8 @@ These terms are used in more than one RFC.
 | stream | A selector that the provider answers with a value, and answers again each time the value changes. |
 | command | A selector that the provider answers once. A command that fails answers `null`. |
 | root | The document a collection starts from, and that a draft provider is mounted on. |
-| collection | A root and every document reachable from it through `patchwork:children` plugins (RFC 0001). In GAIOS, a project. |
-| draft | A version of a collection that can be checked out and edited. A merge draft reads as one draft merged into another (RFC 0002). |
+| collection | A root and all its children (RFC 0001). In GAIOS, a project. |
+| draft | A version of a collection that can be checked out and edited. A merge draft shows the result of merging one draft into another (RFC 0002). |
 | main | The draft whose documents are the collection's documents themselves (RFC 0002). |
-| version | One of the collection's documents, or all of them, as one draft reads them. |
-| collection heads | A state of a collection in a draft's history, named by heads of the draft's collection journal (RFC 0003). |
+| version | A draft's version of a document, or of the whole collection. |
+| collection heads | A point in a draft's history, given as heads of its collection journal (RFC 0003). |
