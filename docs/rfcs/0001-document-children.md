@@ -42,6 +42,14 @@ type DocEntry = {
   heads: UrlHeads                 // the version the walk read
   parent: AutomergeUrl | null     // the document it was reached from; null for the root
 }
+
+// Walks from `root`, finding each document with `repo.find`, and keeps the
+// result current.
+function watchDocTree(
+  root: AutomergeUrl,
+  repo: Pick<Repo, "find">,
+  onChange?: () => void
+): DocTree
 ```
 
 A package registers the plugin like any other plugin:
@@ -80,13 +88,13 @@ no side effects.
 
 ### How the walk works
 
-The children package provides `watchDocTree(root, open, onChange)`, which
+The children package provides `watchDocTree(root, repo, onChange)`, which
 walks from `root` and keeps the result current:
 
-1. The walk opens each document with `open`, finds the plugins whose
-   `datatypes` include the document's `@patchwork.type` or `"*"`, and calls
-   each one. If several plugins answer for a document, the walk uses the
-   children of all of them, without duplicates.
+1. The walk finds each document with `repo.find`. It calls every plugin whose
+   `datatypes` include the document's `@patchwork.type` or `"*"`. If several
+   plugins answer for a document, the walk combines their children and drops
+   duplicates.
 2. The first path to a document wins. Each document appears once, and a
    cycle ends where it returns to a document already visited.
 3. A document that fails to load is a leaf.
@@ -97,8 +105,9 @@ walks from `root` and keeps the result current:
 5. The result is a `DocEntry` for each document: the root first, then the
    others depth-first in child order.
 
-The caller decides how documents are opened. The draft provider (RFC 0002)
-passes an `open` function that reads through the checked-out draft, so the
+The walk only uses the repo's `find`, so anything with the same `find` works
+as the repo. The sidebar passes the app's repo. The draft provider (RFC 0002)
+passes its overlay repo, which reads through the checked-out draft, so the
 walk finds the documents as that draft has them. In a merge, for example,
 the walk sees a file that only the merge's source added.
 
@@ -110,34 +119,6 @@ The folder package registers the two plugins that exist today:
 |---|---|---|
 | `folder-children` | `folder` | The URL of each entry in `docs`, in order. |
 | `directory-children` | `directory` (pushwork) | The URL in each key that isn't reserved, at every depth. |
-
-## Alternatives considered
-
-**Children carry their datatype.** An earlier version returned
-`{ url, type }` for each child, so the walk could skip loading documents
-whose datatype has no plugin. The draft provider now loads every document to
-read its heads anyway, so the type field didn't save any loading and was
-removed.
-
-**A method on the datatype.** `children` could be a method of
-`DatatypeImplementation`. A separate plugin type lets a package add children
-for a datatype it doesn't own, such as pushwork's `directory`, without
-changing that datatype.
-
-**The walk in the drafts package.** The draft provider was the first code
-to walk the tree, so the plugin type and the walk started as a module in the
-drafts package (`children.ts`). But the sidebar needs the same walk to show
-a document's children, and nothing about the walk is specific to drafts. In
-the children package, a package that needs a root's documents depends on
-the children package alone. A datatype's package still registers its plugin
-by type name and imports nothing.
-
-## Open questions
-
-- Should a plugin be able to return children that load lazily, so a walk of
-  a large tree doesn't open every document?
-- Should `ChildrenOf` receive the handle, so a plugin can read a document's
-  history or metadata?
 
 ## Implementation
 

@@ -24,7 +24,7 @@ ran hidden draft providers and tree walks of its own. Views had to
 understand all of these messages, and couldn't edit the other version with
 their normal editing code.
 
-With drafts and `repo:handle-descriptor`, a view can open any version of a
+With drafts and `repoForDraft`, a view can open any version of a
 document as a handle. The compare provider only needs to say which two
 versions are compared.
 
@@ -48,7 +48,7 @@ provider with `<patchwork-view component="patchwork-compare-provider">`.
 
 | Attribute | Meaning |
 |---|---|
-| `against` | The draft to compare with first: a draft or merge URL, or `main`. When absent, nothing is compared. |
+| `against` | The draft to compare with first: a draft or merge URL, or `main` for the main draft. When absent, nothing is compared. |
 | `against-at` | The point in that draft's history to compare with (RFC 0003). |
 
 | Selector | Kind | Answer |
@@ -90,8 +90,7 @@ messages.
 ### The compare provider
 
 - `compare:set { draft, at }` compares the checked-out version with
-  `draft` (`null` for main) at `at`, or its current version when `at` is
-  absent.
+  `draft` at `at`, or its current version when `at` is absent.
 - `compare:clear` stops comparing.
 - While a merge is checked out, the comparison is always the merge against
   its target, with `kind: "merge"`. `compare:set` and `compare:clear` answer
@@ -135,9 +134,9 @@ A view that wants to show a comparison does this:
 2. Subscribes to `compare`, and to `drafts` to find which draft it's in
    (`checkedOut` and `at`). The other side is whichever of A and B isn't its
    own. To tell two points in one draft apart, compare `at` with `aAt`.
-3. Sends `repo:handle-descriptor { url, draft, at }` for the other side,
-   and opens `cloneUrl ?? url` on `repo.baseRepo`. If `draft:documents` for
-   the other side doesn't list the document, the document is missing there.
+3. Opens the other side with `repoForDraft(repo, draft, at).find(url)`. If
+   `draft:documents` for the other side doesn't list the document, the
+   document is missing there.
 4. Asks `compare-mode:view` which compare mode to draw (RFC 0006).
 5. Computes the difference between the two handles and marks it with the CSS
    variables.
@@ -172,7 +171,7 @@ can be shared as a link:
 |---|---|
 | `draft=<url>` | The checked-out draft. When absent, main. |
 | `at=<id>` | The checked-out point. When absent, the current version. |
-| `compare=<url>` or `compare=main` | Version B. When absent, nothing is compared. |
+| `compare=<url>` or `compare=main` | Version B. `main` names the main draft. When absent, nothing is compared. |
 | `compare-at=<id>` | B's point. When absent, B's current version. |
 
 ## Alternatives considered
@@ -196,7 +195,7 @@ doesn't change when the host renames or recolors versions.
 | Removed | Replacement |
 |---|---|
 | `compare:edit` | Edit the other side's handle. |
-| `compare:version` and the other version's bytes | `repo:handle-descriptor { url, draft }` |
+| `compare:version` and the other version's bytes | `repoForDraft(repo, draft).find(url)` |
 | `compare:view` with `missing`, `editable`, `merging`, `names`, `collapsed` | `compare`, `compare-mode:view`, and the handle itself |
 | `compare:against` with `previewing`, `merging`, `after` | `compare` |
 | `compare:changes` with marks, placeholders, and `mode` | `draft:documents` for each side |

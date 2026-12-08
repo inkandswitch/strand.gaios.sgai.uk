@@ -75,8 +75,7 @@ The code still does.
   - Selectors: `overlays` → `drafts`, `overlay:checkout` →
     `draft:checkout`, `overlay:delete` → `draft:delete`, `overlay:members` →
     `draft:documents`, `overlay:history` → `draft:history`
-  - The `overlay` argument of `repo:handle-descriptor` and `compare:set` →
-    `draft`
+  - The `overlay` argument of `compare:set` → `draft`
   - The `overlay` field of `HistoryEntry` → `draft`
   - The GAIOS location hash: `overlay=` → `draft=`
   - Files: `overlay-types.ts`, `overlay-repo.ts`, `overlay-actions.ts`,
@@ -89,8 +88,63 @@ The code still does.
   for the walk. The `members` fields of `JournalDoc`, `HistoryGroup` and
   `HistoryEntry` → `documents`. Stored journals need the same care as the
   draft index.
+- [ ] **parent → draftedFrom** (RFC 0002). The `parent` field of the stored
+  draft and of `DraftEntry`, and the argument of `draft:create`. Stored
+  drafts need the same care as the draft index. `DocEntry.parent` stays: it's
+  the document an entry was reached from.
 - [ ] **preview and pull request → unpublished and published merge.** Only
   wording in the code and UI. `MergeEntry.published` stays.
 - [ ] Every view that uses these selectors: projects, review, file, sideboard,
-  comments, and CatColab's gaios package (`compare.tsx` uses `overlays`,
-  `overlay:members` and `repo:handle-descriptor { overlay }`).
+  comments, and CatColab's gaios package (`compare.tsx` uses `overlays`
+  and `overlay:members`).
+
+## RFC 0002: Drafts and merges
+
+- [ ] **Drop `repo:handle-descriptor`.**
+  - patchwork-providers: a view is handed its nearest provider's `.repo`
+    object, not an `OverlayRepo` shim that sends the selector. Remove the
+    shim and `<repo-provider>`'s answer to the selector.
+  - Isolated tools: decide how Patchwork builds a draft repo inside an
+    isolated realm, and the channel that keeps its checkout in step with
+    the host's draft repo in both directions. The drafts package's
+    `OverlayRepo` only needs a repo, the root and the checkout.
+  - Remove the provider's selectors: `drafts` and `draft:checkout` become
+    `draftContext`, `watchDraftContext` and `checkout`, which call the
+    draft repo directly.
+  - Export `repoForDraft(repo, draft, at)` from the drafts package. It
+    returns the provider's reader for `draft` (`readerFor` and
+    `holdReader`), released by `dispose()`.
+  - Move file (`draft-diff.ts`), projects (`folder-panel.tsx`), sideboard
+    (`changes.ts`) and CatColab's gaios package (`compare.tsx`) to
+    `repoForDraft`, then remove `descriptorFor`, `HandleDescriptor` and the
+    selector's case in the provider. Keep `onRemap`: the history recorder
+    uses it.
+  - Join two copies of one document made concurrently (RFC 0002). I found
+    no code for this: one `cloneUrl` wins, and the other copy is no longer
+    read.
+
+- [ ] **Main is a stored draft.** Replace `null` for main with main's draft
+  URL everywhere: `DraftRef`, `MergeDoc` and `MergeEntry` sources and
+  targets, `draftedFrom`, and the `draft` of journal messages, history
+  groups and history entries.
+  - The draft index gets `main`, and lists main in `drafts`. Main's journal
+    moves from `DraftIndex.history` to main's `DraftDoc.history`.
+  - The provider creates the draft index and main's draft when it's mounted
+    on a root without one, not at the first `draft:create`.
+  - When two draft indexes were made concurrently, join them (RFC 0002).
+  - Existing roots: create main's draft and move the journal over. Stored
+    journal records and groups say `draft: null` for main; read that as
+    main.
+  - `draft:delete` refuses main. `draft:rename` works on main.
+  - Views that check for `null`: the drafts picker, compare, the sideboard,
+    and CatColab's gaios package.
+
+## RFC 0003: History
+
+- [ ] **`watchHistory` replaces `draft:history`.** Export it from the drafts
+  package, built from `overlay-history.ts`, and move the drafts picker and
+  history views to it.
+- [ ] **The draft repo records history.** Move `history-recorder.ts` from
+  the provider into the draft repo, so each draft repo records the edits
+  made through it: in an isolated realm, and through `repoForDraft`. Today
+  only the provider records, and only for the checked-out draft.
