@@ -114,7 +114,7 @@ export function WorkspaceHeader(props: {
 /**
  * What's checked out and what to do next with it, read as one sentence:
  *
- *   - one draft: `draft ▪▪▪ ▾`, with the last of its ribbon
+ *   - one draft: `draft ▾`
  *   - a point in its history: `draft ▾ │ point · read-only ×`
  *   - two points: `draft ▾ │ Ⓐ earlier → Ⓑ later ×`
  *   - two versions: `● ours ▾ ↔ ● theirs ▾ ×`
@@ -469,11 +469,13 @@ function WorkspaceModes(props: {compare: WorkspaceCompare}) {
 }
 
 /**
- * The checked-out overlay's token, with the last of its ribbon in it, opening
+ * The checked-out overlay's token, opening
  * the drafts picker: main and each draft as a ribbon of what was done in it
  * and when, each copy hanging off the one it was copied from. A row checks
- * its draft out; beside it, comparing it with the checked-out one, merging
- * that into it, and the rest: copying, renaming and deleting it.
+ * its draft out; under them, what to do with the one checked out: compare
+ * it with another version or merge it into another (each a list that opens
+ * to the right as it's pointed at), make a draft from it, rename or delete
+ * it.
  */
 function OverlayMenu(props: {
 	overlays: OverlaysState
@@ -485,10 +487,10 @@ function OverlayMenu(props: {
 	send(selector: Selector): Promise<unknown>
 }) {
 	const id = createUniqueId()
-	const rowMenuId = createUniqueId()
+	const subMenuId = createUniqueId()
 	let token!: HTMLButtonElement
 	let menu!: HTMLDivElement
-	let rowMenu!: HTMLDivElement
+	let subMenu!: HTMLDivElement
 	const ours = () => props.overlays.checkedOut
 	const name = (overlay: Overlay) => overlayName(props.overlays, overlay)
 	const draftOf = (overlay: Overlay) => props.overlays.drafts.find(entry => entry.url === overlay)
@@ -498,9 +500,9 @@ function OverlayMenu(props: {
 	const now = useNow()
 	const [opened, setOpened] = createSignal(false)
 	const [renaming, setRenaming] = createSignal<AutomergeUrl>()
-	// The row whose menu is open, or was last.
-	const [menuRow, setMenuRow] = createSignal<{overlay: Overlay; open: boolean}>()
-	let rowMenuClosed = 0
+	// What the submenu picks the other version for.
+	const [sub, setSub] = createSignal<"compare" | "merge">()
+	const isMerge = (overlay: Overlay) => props.overlays.merges.some(entry => entry.url === overlay)
 
 	// Every other version's history, while the picker's open; what the
 	// checked-out one's says of the versions it was copied from, until then.
@@ -536,7 +538,6 @@ function OverlayMenu(props: {
 		equals: (a, b) => a.length === b.length && a.every((overlay, i) => overlay === b[i]),
 	})
 	const rowOf = (overlay: Overlay) => ribbons().rows.find(row => row.overlay === overlay)
-	const recent = () => rowOf(ours())?.levels.slice(-3) ?? []
 
 	const close = () => menu.hidePopover()
 	const actions = {
@@ -546,9 +547,9 @@ function OverlayMenu(props: {
 			// A merge is compared with its target by the compare provider.
 			void props.send({type: "overlay:checkout", overlay})
 		},
-		compare(overlay: Overlay) {
+		compare(other: Overlay) {
 			close()
-			void props.send({type: "compare:set", overlay})
+			void props.send({type: "compare:set", overlay: other})
 		},
 		merge(target: Overlay) {
 			close()
@@ -560,7 +561,7 @@ function OverlayMenu(props: {
 			void props.send({type: "draft:create", parent})
 		},
 		rename(draft: AutomergeUrl) {
-			rowMenu.hidePopover()
+			closeSubMenu()
 			setRenaming(draft)
 		},
 		remove(draft: AutomergeUrl) {
@@ -574,15 +575,23 @@ function OverlayMenu(props: {
 			if (window.confirm(warning)) void props.send({type: "overlay:delete", overlay: draft})
 		},
 	}
-	const openRowMenu = (overlay: Overlay, button: HTMLElement) => {
-		// Pressing a row's button again closes its menu: it was let go as the
-		// press began, so it isn't opened again.
-		if (menuRow()?.overlay === overlay && performance.now() - rowMenuClosed < 400) return
-		setMenuRow({overlay, open: true})
-		below(button, rowMenu, "end")
-		rowMenu.showPopover()
+	// Pointing at "Compare with" or "Merge into" opens its list; pointing at
+	// anything else in the menu closes it.
+	const openSubMenu = (which: "compare" | "merge", item: HTMLElement) => {
+		if (sub() === which && subMenu.matches(":popover-open")) return
+		if (subMenu.matches(":popover-open")) subMenu.hidePopover()
+		setSub(which)
+		beside(item, subMenu)
+		subMenu.showPopover()
 	}
-	const menuOpenFor = (overlay: Overlay) => menuRow()?.open === true && menuRow()?.overlay === overlay
+	const closeSubMenu = () => {
+		if (subMenu.matches(":popover-open")) subMenu.hidePopover()
+	}
+	// What the checked-out version can be compared with, or merged into.
+	const pairsWith = (which: "compare" | "merge") =>
+		which === "compare"
+			? compareChoices(props.overlays, ours())
+			: versionChoices(props.overlays).filter(other => other !== ours())
 
 	const row = (overlay: Overlay) => {
 		const ribbon = () => rowOf(overlay)
@@ -597,7 +606,6 @@ function OverlayMenu(props: {
 					"projects__draft--theirs": theirs() === overlay,
 					"projects__draft--other": twoVersions() && !current() && theirs() !== overlay,
 					"projects__draft--quiet": !!ribbon()?.quiet && !current(),
-					"projects__draft--menu": menuOpenFor(overlay),
 				}}>
 				<Show
 					when={renaming() !== overlay || !entry()}
@@ -626,36 +634,6 @@ function OverlayMenu(props: {
 						<span class="projects__draft-dot" aria-hidden="true" />
 						<span class="projects__draft-name">{name(overlay)}</span>
 					</button>
-					<span class="projects__draft-actions">
-						<Show when={!current()}>
-							<button
-								type="button"
-								class="projects__draft-action"
-								title={`Compare with ${name(ours())}`}
-								aria-label={`Compare ${name(overlay)} with ${name(ours())}`}
-								onClick={() => actions.compare(overlay)}>
-								<CompareIcon />
-							</button>
-							<button
-								type="button"
-								class="projects__draft-action"
-								title={`Merge ${name(ours())} into this`}
-								aria-label={`Merge ${name(ours())} into ${name(overlay)}`}
-								onClick={() => actions.merge(overlay)}>
-								<MergeIcon />
-							</button>
-						</Show>
-						<button
-							type="button"
-							class="projects__draft-action"
-							aria-haspopup="menu"
-							aria-expanded={menuOpenFor(overlay)}
-							title="More"
-							aria-label={`More for ${name(overlay)}`}
-							onClick={event => openRowMenu(overlay, event.currentTarget)}>
-							<MoreIcon />
-						</button>
-					</span>
 				</Show>
 			</div>
 		)
@@ -676,14 +654,6 @@ function OverlayMenu(props: {
 					<span class="projects__token-dot" aria-hidden="true" />
 				</Show>
 				<span class="projects__token-name">{name(ours())}</span>
-				{/* the last of its ribbon: whether anything's being done in it */}
-				<Show when={!twoVersions() && recent().length > 0}>
-					<span class="projects__token-ribbon" aria-hidden="true">
-						<Index each={recent()}>
-							{level => <span class="projects__ribbon-cell" data-level={level() ?? undefined} />}
-						</Index>
-					</span>
-				</Show>
 				<CaretIcon />
 			</button>
 			<div
@@ -720,101 +690,94 @@ function OverlayMenu(props: {
 									onClick={() => actions.checkout(entry.url)}>
 									<span class="projects__draft-name">{name(entry.url)}</span>
 								</button>
-								<Show when={entry.url !== ours()}>
-									<span class="projects__draft-actions">
-										<button
-											type="button"
-											class="projects__draft-action"
-											title={`Compare with ${name(ours())}`}
-											aria-label={`Compare ${name(entry.url)} with ${name(ours())}`}
-											onClick={() => actions.compare(entry.url)}>
-											<CompareIcon />
-										</button>
-									</span>
-								</Show>
 							</div>
 						)}
 					</For>
 				</Show>
+
 				<hr />
 				<button
 					type="button"
 					role="menuitem"
-					class="projects__menu-item"
-					onClick={() => actions.copy(ours())}>
-					Create draft
+					aria-haspopup="menu"
+					aria-expanded={sub() === "compare"}
+					class="projects__menu-item projects__menu-item--sub"
+					onPointerEnter={event => openSubMenu("compare", event.currentTarget)}
+					onClick={event => openSubMenu("compare", event.currentTarget)}>
+					Compare with
+					<ChevronIcon />
 				</button>
-
+				<Show when={!isMerge(ours())}>
+					<button
+						type="button"
+						role="menuitem"
+						aria-haspopup="menu"
+						aria-expanded={sub() === "merge"}
+						class="projects__menu-item projects__menu-item--sub"
+						onPointerEnter={event => openSubMenu("merge", event.currentTarget)}
+						onClick={event => openSubMenu("merge", event.currentTarget)}>
+						Merge into
+						<ChevronIcon />
+					</button>
+					<button
+						type="button"
+						role="menuitem"
+						class="projects__menu-item"
+						onPointerEnter={closeSubMenu}
+						onClick={() => actions.copy(ours())}>
+						Create draft
+					</button>
+				</Show>
+				<Show when={!isMerge(ours()) && ours()}>
+					{draft => (
+						<>
+							<button
+								type="button"
+								role="menuitem"
+								class="projects__menu-item"
+								onPointerEnter={closeSubMenu}
+								onClick={() => actions.rename(draft())}>
+								Rename
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								class="projects__menu-item projects__menu-item--danger"
+								onPointerEnter={closeSubMenu}
+								onClick={() => actions.remove(draft())}>
+								Delete
+							</button>
+						</>
+					)}
+				</Show>
 				<div
-					ref={rowMenu}
-					id={rowMenuId}
+					ref={subMenu}
+					id={subMenuId}
 					popover="auto"
 					role="menu"
 					class="projects__menu"
-					onBeforeToggle={event => {
-						// as it's let go, not a moment after: the press that did it comes next
-						if (event.newState !== "open") rowMenuClosed = performance.now()
-					}}
 					onToggle={event => {
-						const open = event.newState === "open"
-						setMenuRow(current => current && {...current, open})
+						if (event.newState !== "open") setSub(undefined)
 					}}>
-					<Show when={menuRow()}>
-						{at => (
+					<Show when={sub()}>
+						{which => (
 							<>
-								<Show when={at().overlay !== ours()}>
-									<button
-										type="button"
-										role="menuitem"
-										class="projects__menu-item"
-										onClick={() => actions.compare(at().overlay)}>
-										<span class="projects__menu-icon">
-											<CompareIcon />
-										</span>
-										Compare with {name(ours())}
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										class="projects__menu-item"
-										onClick={() => actions.merge(at().overlay)}>
-										<span class="projects__menu-icon">
-											<MergeIcon />
-										</span>
-										Merge {name(ours())} into this
-									</button>
-									<hr />
-								</Show>
-								<button
-									type="button"
-									role="menuitem"
-									class="projects__menu-item"
-									onClick={() => actions.copy(at().overlay)}>
-									<span class="projects__menu-icon" />
-									Copy
-								</button>
-								<Show when={at().overlay}>
-									{draft => (
-										<>
-											<button
-												type="button"
-												role="menuitem"
-												class="projects__menu-item"
-												onClick={() => actions.rename(draft())}>
-												<span class="projects__menu-icon" />
-												Rename
-											</button>
-											<button
-												type="button"
-												role="menuitem"
-												class="projects__menu-item projects__menu-item--danger"
-												onClick={() => actions.remove(draft())}>
-												<span class="projects__menu-icon" />
-												Delete
-											</button>
-										</>
+								<p class="projects__menu-label">
+									{which() === "compare" ? `Compare ${name(ours())} with` : `Merge ${name(ours())} into`}
+								</p>
+								<For each={pairsWith(which())}>
+									{other => (
+										<button
+											type="button"
+											role="menuitem"
+											class="projects__menu-item projects__menu-item--draft"
+											onClick={() => (which() === "compare" ? actions.compare(other) : actions.merge(other))}>
+											<span class="projects__menu-line">
+												<span class="projects__menu-name">{name(other)}</span>
+											</span>
+										</button>
 									)}
-								</Show>
+								</For>
 							</>
 						)}
 					</Show>
@@ -942,6 +905,32 @@ function inTreeOrder(drafts: DraftEntry[]): DraftEntry[] {
 	return out
 }
 
+// To the right of `anchor`, lined up with its top; to its left if there's no
+// room. Placed again once it's shown and can be measured.
+function beside(anchor: HTMLElement, menu: HTMLElement) {
+	const box = anchor.getBoundingClientRect()
+	menu.style.top = `${Math.max(8, box.top - 4)}px`
+	menu.style.left = `${box.right + 4}px`
+	menu.style.right = "auto"
+	requestAnimationFrame(() => {
+		const width = menu.getBoundingClientRect().width
+		const room = document.documentElement.clientWidth
+		if (box.right + 4 + width > room - 8) menu.style.left = `${Math.max(8, box.left - 4 - width)}px`
+		const height = menu.getBoundingClientRect().height
+		const bottom = document.documentElement.clientHeight - 8
+		if (box.top - 4 + height > bottom) menu.style.top = `${Math.max(8, bottom - height)}px`
+	})
+}
+
+// lucide `chevron-right`
+function ChevronIcon() {
+	return (
+		<svg class="projects__menu-chevron" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<path d="m9 18 6-6-6-6" />
+		</svg>
+	)
+}
+
 // Under `anchor`, lined up with its left edge, or its right one.
 function below(anchor: HTMLElement, menu: HTMLElement, align: "start" | "end" = "start") {
 	const box = anchor.getBoundingClientRect()
@@ -954,37 +943,6 @@ function below(anchor: HTMLElement, menu: HTMLElement, align: "start" | "end" = 
 	}
 	menu.style.left = "auto"
 	menu.style.right = `${Math.max(8, document.documentElement.clientWidth - box.right)}px`
-}
-
-// Two versions, overlapping: comparing one with another.
-function CompareIcon() {
-	return (
-		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
-			<circle cx="6" cy="8" r="4" />
-			<circle cx="10" cy="8" r="4" />
-		</svg>
-	)
-}
-
-// Two lines coming together and going on down: merging into this one.
-function MergeIcon() {
-	return (
-		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<path d="M3.5 2.5C3.5 6 8 5.5 8 9M12.5 2.5C12.5 6 8 5.5 8 9v4.5" />
-			<path d="m5.5 11.5 2.5 2.5 2.5-2.5" />
-		</svg>
-	)
-}
-
-// lucide `ellipsis`
-function MoreIcon() {
-	return (
-		<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-			<circle cx="12" cy="12" r="1" />
-			<circle cx="19" cy="12" r="1" />
-			<circle cx="5" cy="12" r="1" />
-		</svg>
-	)
 }
 
 // lucide `clock`

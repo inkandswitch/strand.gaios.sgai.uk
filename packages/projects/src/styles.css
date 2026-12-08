@@ -579,16 +579,6 @@ button.projects__token:popover-open {
 	white-space: nowrap;
 }
 
-/* the last three cells of the checked-out version's ribbon */
-.projects__token-ribbon {
-	display: grid;
-	flex: none;
-	grid-auto-columns: 10px;
-	grid-auto-flow: column;
-	height: 4px;
-	--ribbon-ink: var(--projects-fg);
-}
-
 /* the draft menu and its submenus */
 
 .projects__menu[popover] {
@@ -749,8 +739,7 @@ button.projects__token:popover-open {
 }
 
 .projects__draft:hover,
-.projects__draft:focus-within,
-.projects__draft--menu {
+.projects__draft:focus-within {
 	background: var(--projects-hover);
 }
 
@@ -766,7 +755,7 @@ button.projects__token:popover-open {
 	gap: 0.6rem;
 	min-width: 0;
 	height: 100%;
-	padding: 0 4.6rem 0 0.55rem;
+	padding: 0 0.55rem;
 	border: none;
 	border-radius: inherit;
 	background: none;
@@ -885,47 +874,14 @@ button.projects__token:popover-open {
 	pointer-events: none;
 }
 
-.projects__draft-actions {
-	position: absolute;
-	top: 0;
-	right: 0.2rem;
-	bottom: 0;
-	display: none;
-	align-items: center;
-	gap: 2px;
-}
-
-.projects__draft:hover .projects__draft-actions,
-.projects__draft:focus-within .projects__draft-actions,
-.projects__draft--menu .projects__draft-actions {
-	display: flex;
-}
-
-@media (hover: none) {
-	.projects__draft-actions {
-		display: flex;
-	}
-}
-
-.projects__draft-action {
-	display: grid;
-	place-items: center;
-	width: 1.35rem;
-	height: 1.35rem;
-	padding: 0;
-	border: 1px solid var(--projects-surface-edge);
-	border-radius: var(--projects-radius);
-	background: var(--projects-surface);
+.projects__menu-chevron {
+	margin-left: auto;
+	padding-left: 0.75rem;
 	color: var(--projects-secondary);
 }
 
-.projects__draft-action:hover,
-.projects__draft-action:focus-visible,
-.projects__draft-action[aria-expanded="true"] {
-	border-color: var(--projects-divider);
-	background: var(--projects-field);
-	color: var(--projects-fg);
-	outline: none;
+.projects__menu-item--sub[aria-expanded="true"] {
+	background: var(--projects-hover);
 }
 
 /* inside the card: the files, and the panels on the same field */

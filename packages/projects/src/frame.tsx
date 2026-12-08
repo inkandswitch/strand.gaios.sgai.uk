@@ -1,7 +1,7 @@
-import type {DocHandle} from "@automerge/automerge-repo/slim"
+import {parseAutomergeUrl, type DocHandle} from "@automerge/automerge-repo/slim"
 import type {FolderDoc} from "@inkandswitch/patchwork-filesystem"
 import type {ToolElement} from "@inkandswitch/patchwork-plugins"
-import {createEffect, createSignal, Show} from "solid-js"
+import {createEffect, createMemo, createSignal, Show} from "solid-js"
 import {render} from "solid-js/web"
 import {OverlayScopeView} from "./overlays.tsx"
 import {useDoc, useDocTitle, useHandle} from "./hooks.ts"
@@ -11,7 +11,7 @@ import {PackagesPage} from "./packages.tsx"
 import {ProjectView} from "./project.tsx"
 import {Provider} from "./provider.tsx"
 import {addToRecents} from "./recents.ts"
-import {provideSelection} from "./selection.ts"
+import {provideProject, provideSelection} from "./selection.ts"
 import {injectStyles} from "./styles.ts"
 import type {AccountDoc} from "./types.ts"
 import {SidebarButton, WorkspaceList, type SidebarToggle} from "./workspaces.tsx"
@@ -35,6 +35,17 @@ function Frame(props: {
 	const repo = props.element.repo
 	const navigation = createNavigation(props.element, repo)
 	provideSelection(props.element, navigation.selectedView)
+	provideProject(
+		props.element,
+		createMemo(
+			() => {
+				const url = navigation.project()?.resolved.projectUrl
+				return url ? {url, projectId: parseAutomergeUrl(url).documentId} : undefined
+			},
+			undefined,
+			{equals: (a, b) => a?.url === b?.url}
+		)
+	)
 
 	const account = useDoc(() => props.account)
 	const recents = useHandle<FolderDoc>(repo, () => account()?.rootFolderUrl)
