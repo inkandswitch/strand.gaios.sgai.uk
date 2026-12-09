@@ -20,6 +20,15 @@ export const plugins: Plugin<any>[] = [
     },
     unlisted: true,
   },
+  {
+    // The helpers, for code with no draft provider around it (library.ts).
+    type: "patchwork:library",
+    id: "gaios-drafts",
+    name: "Drafts",
+    async load() {
+      return await import("./library.js");
+    },
+  },
 ];
 
 export type {

@@ -43,6 +43,8 @@ export type DraftDoc = {
   clones: Clones;
   // Its journal and history groups: forks of its parent's, made with it.
   history?: HistoryRefs;
+  // The agent session working in it, when an agent made it.
+  agent?: AutomergeUrl;
 };
 
 // `source` merged into `target`, either of them main (null).
