@@ -18,6 +18,7 @@ import {pointName, useHistory, useNow, type MemberNames} from "./history.tsx"
 import {CaretIcon, CheckIcon} from "./open-with.tsx"
 import {ageLabel, layoutRibbons, type Line, type RibbonRow, type Ribbons} from "./ribbons.ts"
 import type {SidePanels} from "./side-panels.ts"
+import {AgentIcon, useAgentPanel} from "./agent.tsx"
 import {
 	historyShown,
 	mergeShown,
@@ -45,7 +46,7 @@ export function WorkspaceHeader(props: {
 	comparison: Comparison
 	/** inside the compare provider, where requests go from */
 	element: HTMLElement
-	/** the history and the comments, beside the card */
+	/** the history, the comments and the agent, beside the card */
 	panels: SidePanels
 	/** what the members are called, for points in the history */
 	names: MemberNames
@@ -57,6 +58,7 @@ export function WorkspaceHeader(props: {
 	compareControls?(element: HTMLElement): void
 }) {
 	const send = (selector: Selector) => request(props.element, selector)
+	const agentInstalled = useAgentPanel()
 	// The project's documents have loaded once its members are known (the
 	// tree has been walked). Told once; switching drafts doesn't hide it again.
 	const [loaded, setLoaded] = createSignal(false)
@@ -106,6 +108,17 @@ export function WorkspaceHeader(props: {
 					onClick={() => props.panels.toggleComments()}>
 					<CommentIcon />
 				</button>
+				<Show when={agentInstalled()}>
+					<button
+						type="button"
+						class="projects__icon-button"
+						aria-pressed={props.panels.agent()}
+						title={props.panels.agent() ? "Hide agent" : "Show agent"}
+						aria-label={props.panels.agent() ? "Hide agent" : "Show agent"}
+						onClick={() => props.panels.toggleAgent()}>
+						<AgentIcon />
+					</button>
+				</Show>
 			</div>
 		</header>
 	)

@@ -1625,6 +1625,13 @@ button.projects__token:popover-open {
 	font-weight: 400;
 }
 
+.projects__side-section--agent {
+	flex: 1 1 0;
+	min-height: 16rem;
+}
+
+.projects__agent-view,
+.projects__agent-view > .patchwork-view-content,
 .projects__comments-view,
 .projects__comments-view > .patchwork-view-content {
 	display: flex;
@@ -1634,6 +1641,7 @@ button.projects__token:popover-open {
 	min-height: 0;
 }
 
+.projects__agent-view > .patchwork-view-content > *,
 .projects__comments-view > .patchwork-view-content > * {
 	flex: 1;
 	min-height: 0;

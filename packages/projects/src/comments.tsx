@@ -4,6 +4,7 @@ import {createEffect, createMemo, createSignal, onCleanup, Show, type Accessor, 
 import type {ProjectRoute} from "./navigation.ts"
 import {Provider} from "./provider.tsx"
 import type {SidePanels} from "./side-panels.ts"
+import {AgentPanel, useAgentPanel} from "./agent.tsx"
 
 /** The comments sidebar's component (packages/comments). */
 const SIDEBAR = "gaios-comments"
@@ -54,10 +55,11 @@ type ThreadsDoc = {
 }
 
 /**
- * The card with the root on it, and the column beside it with the history
- * and the comments, under one comments provider and one focus provider, so
- * the comments and every open document's tool share what's selected and
- * highlighted. The column is folded away while neither is shown.
+ * The card with the root on it, and the column beside it with the history,
+ * the comments and the agent (when a package brings one), under one comments
+ * provider and one focus provider, so the comments and every open document's
+ * tool share what's selected and highlighted. The column is folded away while
+ * none is shown.
  */
 export function CommentsScope(props: {
 	route: ProjectRoute
@@ -74,6 +76,8 @@ export function CommentsScope(props: {
 	children: JSX.Element
 }) {
 	const [scope, setScope] = createSignal<HTMLElement>()
+	const agentInstalled = useAgentPanel()
+	const agentShown = () => agentInstalled() && props.panels.agent()
 	const viewed = useViewedDocs(scope)
 	const [active, setActive] = createSignal<Context["active"]>(null)
 	let shown = 0
@@ -175,7 +179,7 @@ export function CommentsScope(props: {
 					<section class="projects__card">{props.children}</section>
 					<div
 						class="projects__side"
-						hidden={!props.panels.history() && !props.panels.comments()}>
+						hidden={!props.panels.history() && !props.panels.comments() && !agentShown()}>
 						<Show when={props.panels.history()}>
 							<section class="projects__side-section projects__side-section--history" aria-label="History">
 								<h2 class="projects__side-title">
@@ -195,6 +199,12 @@ export function CommentsScope(props: {
 							<h2 class="projects__side-title">Comments</h2>
 							<patchwork-view class="projects__comments-view" component={SIDEBAR} />
 						</section>
+						<Show when={agentShown()}>
+							<section class="projects__side-section projects__side-section--agent" aria-label="Agent">
+								<h2 class="projects__side-title">Agent</h2>
+								<AgentPanel root={props.route.resolved.projectUrl} />
+							</section>
+						</Show>
 					</div>
 				</div>
 			</Provider>
