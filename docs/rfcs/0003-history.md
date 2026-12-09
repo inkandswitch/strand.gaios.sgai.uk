@@ -50,15 +50,15 @@ drafted from, so two drafts share their history up to where they diverged.
 | collection journal | A document with one change per edit. Each change records the heads of the documents that the edit touched. |
 | history group | Consecutive records by one actor, with no gap longer than ten minutes. |
 | history entry | What `watchHistory` returns: history groups from one or more actors, merged where they are no more than ten minutes apart. |
-| collection heads | A point in a draft's history, given as heads of its collection journal. |
-| current version | The draft as it is now. Written as `null` where collection heads are expected. |
+| collection heads | A state of the whole collection, named by heads of the draft's collection journal. The collection journal at those heads holds every document's heads. |
+| current version | A draft without collection heads: what it reads now. Named by `null` wherever collection heads are named. |
 
 ## Interface
 
 ### Stored documents
 
 Every draft document (RFC 0002) links to its collection journal and its
-history groups document. Merge drafts have no collection journal.
+history groups document. Merge drafts are drafts, so they have both too.
 
 ```ts
 // On every DraftDoc.
@@ -90,6 +90,15 @@ type HistoryGroup = {
   last: string                    // the hash of its latest record
   documents: Record<AutomergeUrl, true>
   changes: number
+  pull?: Pull                     // only on the group of a pull into a merge draft
+}
+
+// A pull into a merge draft (RFC 0002).
+type Pull = {
+  source: AutomergeUrl
+  target: AutomergeUrl
+  from: ("source" | "target")[]   // the inputs whose new changes it brought in
+  first: boolean                  // the merge draft's first pull, made when it was created
 }
 ```
 
@@ -133,6 +142,7 @@ type HistoryEntry = {
   time: number                    // Unix seconds, of its latest edit
   actors: string[]                // contact URLs, or actor IDs where unknown; the latest first
   documents: AutomergeUrl[]       // the documents it changed
+  pull?: Pull                     // the entry is a pull into a merge draft
 }
 ```
 
@@ -146,13 +156,10 @@ edit made through it.
 - A record stores the edited document's new heads.
 - If an edit adds a document to the collection, the record stores
   that document's heads at the time it was added.
-- A record's time is the time of the edit, stored as the time of the
-  journal change.
+- The time of the edit is used as the timestamp for updating the journal
 - Edits that only change the `@patchwork` key are not recorded.
 - Edits synced in from other clients are not recorded. Each client records
   its own edits.
-- A repo on a merge draft records nothing. The merge draft's edits are
-  recorded when it's accepted.
 - Each record is added to the actor's latest history group. If the actor's
   previous record is more than ten minutes old, a new group starts.
 - Each actor writes only its own groups.
@@ -165,10 +172,19 @@ edit made through it.
   records up to where they diverged. Main's starts when the provider creates
   main (RFC 0002), with one record that stores the heads of every one of the
   collection's documents.
-- **Accepting a merge draft.** `acceptMergeDraft` merges the source's
-  collection journal and groups into the target's. It then writes one record
-  with every document's merged heads. Merging makes no edit of its own for
-  the recorder to see, so this record is what marks it.
+- **Merge drafts.** A merge draft is a draft of its target, so its
+  collection journal and groups start as copies of the target's.
+- **Pulling.** Each pull into a merge draft (RFC 0002) merges the source's
+  and the target's collection journals and groups into the merge draft's.
+  It then writes one record with the heads of every document the pull
+  changed in the merge draft, in a history group of its own with `pull`
+  set. A pull makes no edit for the recorder to see, so this record is what
+  marks it.
+- **Accepting a merge draft.** `acceptMergeDraft` merges the merge draft's
+  collection journal and groups into the target's. The target can't have
+  changed since the latest pull, so this adds the source's records, the
+  pulls and the edits made in the merge draft, and writes no record of its
+  own.
 
 ### Reading the history
 
@@ -178,7 +194,9 @@ not only the checked-out one.
 
 - History groups from the draft's groups document are combined into
   entries. Groups from different actors that are no more than ten minutes
-  apart become one entry.
+  apart become one entry. A group with `pull` set is never combined: each
+  pull is an entry of its own, so the history shows which edits came before
+  and after it.
 - An entry's `endHeads` are the last record of each of its groups. Its
   `startHeads` are the heads of the records that the entry's records depend
   on, leaving out the entry's own records. When two actors' groups in one
@@ -196,8 +214,7 @@ not only the checked-out one.
   `startHeads`. At empty heads the collection has no documents, so the
   first entry shows every document as added.
 - History starts when the draft's collection journal does. Edits made before
-  it are not listed. A merge draft has no collection journal, so it has no
-  entries.
+  it are not listed.
 - Because a draft's collection journal starts as a copy of the one it was
   drafted from, two drafts list the same entries, with the same collection
   heads, up to where they diverged.
@@ -211,8 +228,26 @@ it. It's read-only. Nothing is copied or written.
 - Every document in the collection at those collection heads has heads in
   the collection journal: the first record stores them all, and later
   records store the heads of documents that become part of the collection.
-- `checkout` returns `false` for a merge draft with collection heads, and
-  for heads that aren't in the draft's collection journal.
+- `checkout` returns `false` for heads that aren't in the draft's
+  collection journal.
+
+### Showing a merge draft's history
+
+A history view on a merge draft makes each pull and what's behind it clear:
+
+- It shows an entry with `pull.first` as the merge itself, such as "Merged
+  Draft into Main", and later pulls as bringing in new changes from the
+  inputs in `pull.from`.
+- Entries whose `draft` is the merge draft, between one pull and the next,
+  are edits made against what the first of them pulled, such as conflict
+  resolutions (RFC 0004). The inputs' own entries, merged in by a pull,
+  keep their inputs as `draft` and their own times.
+- When `watchMergeDraft` (RFC 0002) reports that an input is behind, it
+  says so above the newest entry, offers to pull with `pullMergeDraft`, and
+  says that the merge can't be accepted until then.
+- After the merge draft is accepted, its pulls and edits are entries in the
+  target's history, with `draft` set to the merge draft. They're shown
+  the same way.
 
 ## Alternatives considered
 
@@ -236,8 +271,6 @@ document and combines the groups of different actors into entries.
 ## Open questions
 
 - Collection journals grow with every edit. Do they need to be compacted?
-- Should a merge draft have its own history, for the edits made while it's
-  reviewed?
 
 ## Implementation
 

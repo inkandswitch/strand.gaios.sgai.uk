@@ -75,7 +75,6 @@ The code still does.
   - Selectors: `overlays` → `drafts`, `overlay:checkout` →
     `draft:checkout`, `overlay:delete` → `draft:delete`, `overlay:members` →
     `draft:documents`, `overlay:history` → `draft:history`
-  - The `overlay` argument of `compare:set` → `draft`
   - The `overlay` field of `HistoryEntry` → `draft`
   - The GAIOS location hash: `overlay=` → `draft=`
   - Files: `overlay-types.ts`, `overlay-repo.ts`, `overlay-actions.ts`,
@@ -98,8 +97,8 @@ The code still does.
   draft and of `DraftEntry`, and the argument of `draft:create`. Stored
   drafts need the same care as the draft index. `DocEntry.parent` stays: it's
   the document an entry was reached from.
-- [ ] **preview and pull request → unpublished and published merge.** Only
-  wording in the code and UI. `MergeEntry.published` stays.
+- [ ] **preview and pull request → merge draft.** Unpublished and published
+  merges go away (see RFC 0002 below), so the wording goes with them.
 - [ ] Every view that uses these selectors: projects, review, file, sideboard,
   comments, and CatColab's gaios package (`compare.tsx` uses `overlays`
   and `overlay:members`).
@@ -147,6 +146,24 @@ The code still does.
   - Views that check for `null`: the drafts picker, compare, the sideboard,
     and CatColab's gaios package.
 
+- [ ] **Merge drafts are drafts.** Replace `MergeDoc` with a `DraftDoc`
+  whose `draftedFrom` is the target and whose `merge` record names the
+  source and the heads of the latest pull.
+  - The draft index lists merge drafts in `drafts`. Remove `merges` and
+    `publishMerge`, and the preview case for unlisted merges. Existing
+    merges need a migration, or are read as merge drafts pulled at the
+    inputs' current heads.
+  - The merge draft reads each document it hasn't written as the inputs
+    merged at the pulled heads, not at their current heads. Its copies stop
+    merging in new changes from the inputs on their own.
+  - Add `pullMergeDraft`, `watchMergeDraft` and `repoForMergeInput`.
+  - `acceptMergeDraft` returns `false` while the merge draft is behind, and
+    no longer writes its own journal record (RFC 0003).
+  - `createDraft` refuses a merge draft as `draftedFrom`.
+  - Views: the drafts picker lists merge drafts as drafts, and the merge
+    flow creates a merge draft, accepts it straight away when it has no
+    conflicts, and asks before keeping it when it has some.
+
 - [ ] **Loading status from automerge-repo.** Drop `LOAD_TIMEOUT_MS` in
   `OverlayProvider.ts` and set `status` from `findWithProgress` on the
   draft's document (RFC 0002).
@@ -167,8 +184,8 @@ The code still does.
   attribute, and `DraftContext.collectionHeads`. `HistoryEntry.id` becomes
   `endHeads`: the last record of each of the entry's groups. Links
   carry `heads=` instead of `at=<id>`; old links need to be read or dropped.
-  RFC 0005's comparison follows: `aCollectionHeads`, `bCollectionHeads`,
-  `against-collection-heads` and `compare-heads=`.
+  RFC 0005's comparison follows: `Comparison.collectionHeads`,
+  `compare-collection-heads` and `compare-heads=`.
 - [ ] **Entries have start heads.** Add `HistoryEntry.startHeads`: the
   heads of the records the entry's records depend on, leaving out the
   entry's own, or empty for the entry with the collection journal's first
@@ -185,6 +202,17 @@ The code still does.
 - [ ] **`HasHistory`.** Replace `HistoryRefs` and the optional `history`
   fields with `collectionJournalUrl` and `historyGroupsUrl` on every draft
   document, created with the draft.
+- [ ] **Merge drafts have history.** A merge draft gets a collection journal
+  and history groups, copied from the target's when it's created. The
+  recorder records edits in merge drafts. Each pull merges the inputs'
+  journals and groups in and writes a record in a group with `pull` set,
+  which `watchHistory` never combines with others. Accepting merges the
+  merge draft's journal and groups into the target's instead of writing a
+  record, and the `merge` field of journal messages goes.
+- [ ] **History view shows pulls.** `history.tsx` shows the first pull as
+  the merge and later pulls as new changes, and, when `watchMergeDraft`
+  reports the merge draft is behind, says so above the newest entry with a
+  pull action.
 - [ ] **No journal message.** `writeRecord` stops writing `JournalMessage`
   as the change message: nothing reads it. The draft still goes into the
   history group.
@@ -193,8 +221,30 @@ The code still does.
 
 - [ ] **`watchConflicts` replaces `merge:conflicts`.** Export it from the
   drafts package, built from the provider's conflict code and `conflicts.ts`,
-  and share one computation per draft repo and merge draft. `acceptMergeDraft`
+  and share one computation per draft repo and merge draft. It reads the
+  inputs as of the latest pull with `repoForMergeInput`, and recomputes only
+  when the merge draft changes. `acceptMergeDraft`
   finds conflicts itself and returns `false` while any is open. Move the
   views that subscribe to `merge:conflicts` to it: file (`draft-diff.ts`),
   projects (`header.tsx`) and sideboard (`changes.ts`). Then remove the
   selector.
+
+## RFC 0005: Comparison
+
+- [ ] **The draft repo holds the comparison.** Remove the compare provider
+  (`packages/review/src/provider.ts`). The draft provider takes `compare`
+  and `compare-collection-heads`, `DraftContext` gets `comparison`, and the
+  drafts package exports `setComparison` and `clearComparison`.
+  - `Comparison` names only B: `{ kind: "compare", draft, collectionHeads }`.
+    The merge kind has `mergeDraft`, `source` and `target`, and applies
+    whichever of the merge draft and its target is checked out. Views open
+    before with `repoForMergeInput(repo, mergeDraft, "target")`.
+  - The isolated-realm channel (RFC 0002) carries the comparison too.
+  - Move the views that use `compare`, `compare:set` and `compare:clear`:
+    comments (`hooks.ts`), file (`draft-diff.ts`), projects (`header.tsx`,
+    `history.tsx`, `overlay-state.ts`, `project.tsx`), sideboard
+    (`changes.ts`) and CatColab's gaios package (`compare.tsx`).
+  - Laid-out compare modes (RFC 0006): mount B's draft provider with
+    `compare` set to A, and swap `--compare-a` and `--compare-b` on slot B.
+  - GAIOS links set the provider's attributes: `heads=` →
+    `collection-heads`, `compare-heads=` → `compare-collection-heads`.

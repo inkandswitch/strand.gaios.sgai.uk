@@ -4,8 +4,11 @@
 
 A draft is a layer on top of a document. When you open a document in the context of a draft all the edits are intercepted and land in a cloned version of the document. Reads are also intercepted so from the perspective of an editor it looks like you are editing the original document. The draft applies to the root document and all it's child documents. 
 
-Drafts can be merged back together. To merge two drafts, we create a merge draft
-so you can preview it before applying the merge.
+Drafts can be merged back together. To merge one draft into another, we
+create a merge draft: a draft of the target that pulls in the source's
+changes. Conflicts are resolved by editing the merge draft, and the
+resolutions show up in its history. When nothing is left to resolve, the
+merge draft is accepted into the target.
 
 The RFC defines:
 
@@ -21,9 +24,13 @@ everything reached from it (RFC 0001).
 
 We also wanted to preview merges. Until now you could only see what had
 changed in a draft, not how it would look combined with recent changes to
-the one it came from. A merge draft is now its own kind of draft, so you can see
-the result before accepting it. It's stored, which matters for conflicts
-(RFC 0004): resolutions can be saved and picked up again later.
+the one it came from. A merge draft shows the result before it's accepted.
+It's an ordinary draft of the target, so it's stored and has a history
+(RFC 0003): the merge is an entry in it, and each conflict resolution
+(RFC 0004) is an entry on top. A merge draft pulls its inputs at fixed
+points. When the source or the target changes after that, the merge draft
+says so, and someone pulls the changes in and resolves any new conflicts
+before it can be accepted.
 
 The strict hierarchy, in which a draft could only go back into its origin,
 is gone. Any draft can be merged into any other.
@@ -38,8 +45,11 @@ way, so the interface needs no special case for it.
 | root | The document the draft index is attached to. A draft covers the root's collection: the root and all its children (RFC 0001). |
 | draft | A version of a collection that can be checked out and edited. It's drafted from another draft, and stores its own copy of each document it changes. |
 | main | A draft that represents the original version of the document, the draft doesn't contain any clones, it's just there to keep the interface uniform. |
-| merge draft | A draft that shows the result of merging one draft (the source) into another (the target). Either can be main. A merge draft can be published, which lists it in the draft index for others to find. |
-| draft index | The document that lists a root's drafts, and its published merge drafts, and says which draft is main. The root links to it. |
+| merge draft | A draft of one draft (the target) that pulls in the changes of another (the source). Either can be main. Its edits, such as conflict resolutions, are its own until it's accepted into the target. |
+| input | The source or the target of a merge draft. |
+| pull | Bringing the inputs' current versions into a merge draft. Creating a merge draft is its first pull. |
+| behind | A merge draft is behind when an input has changes that it hasn't pulled. |
+| draft index | The document that lists a root's drafts, merge drafts included, and says which draft is main. The root links to it. |
 
 Unless it says otherwise, "draft" in this RFC includes merge drafts.
 
@@ -56,22 +66,22 @@ type HasDraftIndex = {
 type DraftIndex = {
   "@patchwork": { type: "draft-index"; version: 1 }
   main: AutomergeUrl              // the main draft
-  drafts: AutomergeUrl[]          // every draft, main included
-  mergeDrafts: AutomergeUrl[]     // published merge drafts only
+  drafts: AutomergeUrl[]          // every draft, main and merge drafts included
 }
 
 type DraftDoc = {
   "@patchwork": { type: "draft" }
-  name?: string                   // when absent, main is called "Main" and other drafts "Draft"
-  draftedFrom: AutomergeUrl | null  // the draft it was created from; null for main
+  name?: string                   // when absent, "Main", "Merge" or "Draft"
+  draftedFrom: AutomergeUrl | null  // the draft it was created from: for a merge draft, the target; null for main
   clones: Record<AutomergeUrl, CloneEntry>
+  merge?: MergeRecord             // only on a merge draft
 }
 
-type MergeDraftDoc = {
-  "@patchwork": { type: "merge-draft" }
+type MergeRecord = {
   source: AutomergeUrl
-  target: AutomergeUrl
-  clones: Record<AutomergeUrl, CloneEntry>
+  // Each document's heads in the source and in the target, as of the latest
+  // pull. A side is absent when the document isn't in that input's collection.
+  pulled: Record<AutomergeUrl, { source?: UrlHeads; target?: UrlHeads }>
 }
 
 // A draft's version of one document, keyed by the document's URL.
@@ -142,15 +152,26 @@ function deleteDraft(repo: Repo, draft: AutomergeUrl): Promise<boolean>
 
 // Merge drafts
 function createMergeDraft(repo: Repo, source: AutomergeUrl, target: AutomergeUrl): Promise<AutomergeUrl | null>
-function publishMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
+function watchMergeDraft(
+  repo: Repo,
+  mergeDraft: AutomergeUrl,
+  onChange: (state: MergeDraftState) => void,
+): () => void
+function pullMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
+function repoForMergeInput(
+  repo: Repo,
+  mergeDraft: AutomergeUrl,
+  input: "source" | "target",
+): Repo & { dispose(): void }
 function acceptMergeDraft(repo: Repo, mergeDraft: AutomergeUrl): Promise<boolean>
 ```
 
 RFC 0003 adds `watchHistory`, and collection heads: a `collectionHeads`
 argument to `checkout`, `watchCollection` and `repoForDraft`, a
 `collection-heads` attribute on the provider, and
-`DraftContext.collectionHeads`. RFC 0004 adds
-`watchConflicts`.
+`DraftContext.collectionHeads`. RFC 0004 adds `watchConflicts`. RFC 0005
+adds the comparison: `compare` and `compare-collection-heads` attributes,
+`DraftContext.comparison`, `setComparison` and `clearComparison`.
 
 - `watch…` functions call `onChange` with the current value, then on every
   change, and return a function that stops watching.
@@ -167,22 +188,21 @@ argument to `checkout`, `watchCollection` and `repoForDraft`, a
 ```ts
 type DraftList = {
   main: AutomergeUrl              // the main draft
-  drafts: DraftEntry[]            // main included
-  mergeDrafts: MergeDraftEntry[]
+  drafts: DraftEntry[]            // main and merge drafts included
 }
 
 type DraftEntry = {
   url: AutomergeUrl
-  name: string                    // the stored name, or "Main" or "Draft"
+  name: string                    // the stored name, or "Main", "Merge" or "Draft"
   draftedFrom: AutomergeUrl | null  // the nearest listed draft it descends from; null for main
+  mergeSource?: AutomergeUrl      // only on a merge draft: its source. Its target is draftedFrom.
   created?: number                // Unix seconds, when known
 }
 
-type MergeDraftEntry = {
-  url: AutomergeUrl
+type MergeDraftState = {
   source: AutomergeUrl
   target: AutomergeUrl
-  published: boolean
+  behind: { source: boolean; target: boolean }  // the input has changes the merge draft hasn't pulled
 }
 
 // One of the collection's documents, as a draft has it (RFC 0001's DocEntry).
@@ -199,17 +219,17 @@ type DocEntry = {
 ### Overview
 
 1. **Draft index.** The root document links to a draft index document. The
-   draft index lists the root's drafts and published merge drafts, and says
+   draft index lists the root's drafts, merge drafts included, and says
    which draft is main.
 2. **Main.** Main is stored like any other draft, and can be renamed, merged
    into and merged from. Its documents are the collection's documents
    themselves, so it never copies them, and anything that reads the root without a draft
    provider (a link, sync, another tool) reads main. Main is checked out
    when no draft is named, and it can't be deleted.
-3. **Reading and copying.** Drafts and merge drafts are stored differently
-   but read the same way: the checked-out draft decides which version of
+3. **Reading and copying.** The checked-out draft decides which version of
    each document is read, and a document is copied into the draft the first
-   time the draft writes to it.
+   time the draft writes to it. A merge draft reads its inputs, as of its
+   latest pull, merged together.
 4. **Provider and helpers.** The draft provider sets the repo of the
    components inside it to a draft repo, which resolves the collection's
    documents to the checked-out draft's version and holds which draft is checked out.
@@ -230,7 +250,7 @@ for, but reads and writes the checked-out draft's version:
 |---|---|---|
 | main | The document itself. | Not applicable: writes go to the document. |
 | draft | The version it was drafted from, at the heads recorded when the draft was created (`CloneEntry.clonedAt`). | The draft's copy. |
-| merge draft | The source's and target's versions merged, in memory. | The merge draft's copy, which keeps merging in new changes from the source and target. |
+| merge draft | The source's and target's versions at the heads in `MergeRecord.pulled`, merged in memory. | The merge draft's copy. |
 
 - **Copy on first write.** On the first write to a document, the draft repo
   copies it into a new document, records the copy in `clones`, points the
@@ -239,9 +259,10 @@ for, but reads and writes the checked-out draft's version:
   collection's documents themselves.
 - **Other documents.** Only the collection's documents are copied. A write
   to any other document, such as a contact or an account, goes to that document.
-- **Merge drafts in memory.** A merge draft's merged version is an
-  in-memory handle that isn't stored or synced. It's only saved when
-  something writes to it, so reading a merge draft writes nothing.
+- **Merge drafts in memory.** Until a merge draft writes to a document,
+  its version of the document is an in-memory merge that isn't stored or
+  synced. A pull copies only the documents the merge draft has already
+  written to.
 - **Checkout.** `checkout` points every open handle at the new draft. Tools
   aren't mounted again.
 - **Loading.** Until the draft in the `draft` attribute is found, `find`
@@ -316,44 +337,77 @@ drafts are never marked.
 
 ### Merge drafts
 
-- `createMergeDraft(repo, source, target)` returns the published merge draft
-  for that source and target if there is one, and otherwise creates a new,
-  unpublished merge draft. `source` and `target` must be different listed
-  drafts, either of which can be main. Neither can be a merge draft.
-- **Following both inputs.** A merge draft always shows what the target
-  would look like after accepting it, and follows changes to both inputs.
-  Edits made in the merge draft, including conflict resolutions (RFC 0004),
-  stay in the merge draft until it's accepted.
-- `publishMergeDraft(repo, mergeDraft)` lists the merge draft in the draft
-  index. Edits already made in it are kept.
-- `acceptMergeDraft(repo, mergeDraft)` works on published and unpublished
-  merge drafts. It:
+A merge draft is a draft of the target, created with `draftedFrom` set to
+the target and a `merge` record that names the source. Everything that
+works on drafts works on it: checking out, `repoForDraft`, `watchCollection`,
+history (RFC 0003) and comparison (RFC 0005). It differs in three ways: it
+reads its inputs as of its latest pull, it can be behind, and it's finished
+by accepting it.
+
+- `createMergeDraft(repo, source, target)` returns the listed merge draft
+  for that source and target if there is one. Otherwise it creates one,
+  pulls the source into it, lists it in the draft index and returns its
+  URL. `source` and `target` must be different listed drafts, either of
+  which can be main. Neither can be a merge draft.
+- **One merge draft per pair.** `createMergeDraft` keeps one merge draft
+  per source and target. If two clients create one concurrently before they
+  sync, the draft index lists both, and `createMergeDraft` returns the one
+  listed first.
+- **Pulling.** `pullMergeDraft(repo, mergeDraft)` brings both inputs'
+  current versions into the merge draft. For each of the collection's
+  documents in either input, it:
+  1. Sets `MergeRecord.pulled` to the document's heads in the source and in
+     the target.
+  2. If the merge draft has a copy of the document, merges both inputs'
+     versions into the copy.
+
+  It then merges both inputs' collection journals into the merge draft's,
+  and records the pull as an entry of its own in the merge draft's history
+  (RFC 0003). It returns `false` when the merge draft isn't behind.
+- **Fixed inputs.** Between pulls, a merge draft doesn't follow changes to
+  its inputs. Its history shows the pull, and the edits on top of it are
+  made against what was pulled. New changes to an input wait for the next
+  pull, which can reopen resolved conflicts (RFC 0004).
+- **Behind.** `watchMergeDraft(repo, mergeDraft, onChange)` reports whether
+  each input is behind: whether any of the collection's documents in the
+  input has heads that differ from those in `MergeRecord.pulled`. It calls
+  `onChange` again when the merge draft or either input changes.
+- **Reading the inputs as pulled.** `repoForMergeInput(repo, mergeDraft,
+  input)` returns a read-only repo that reads the source or the target at
+  the heads in `MergeRecord.pulled`. Conflicts (RFC 0004) and the
+  comparison of a merge (RFC 0005) use it. Call `dispose()` when you're
+  done with it.
+- **Edits.** Edits made in the merge draft, including conflict resolutions
+  (RFC 0004), are recorded in its history like any draft's, and stay in the
+  merge draft until it's accepted.
+- `acceptMergeDraft(repo, mergeDraft)`:
   1. Merges the merge draft's version of each document into the target's
      version: the target's copy, or for main the document itself.
-  2. Merges the source's collection journal into the target's (RFC 0003),
-     and records one entry in the target's collection journal with every
-     document's new heads.
+  2. Merges the merge draft's collection journal and history groups into
+     the target's (RFC 0003). They already hold the source's records, the
+     pulls and the edits made in the merge draft.
   3. Removes the merge draft from the draft index. If the source isn't main,
      it also removes the source and every other merge draft the source is an
      input of.
 
   If the merge draft was checked out, `acceptMergeDraft` then checks out the
-  target. It returns `false` while the merge draft has open conflicts
-  (RFC 0004), which it finds with RFC 0004's conflict plugins.
-- **One published merge draft per pair.** There's at most one published
-  merge draft per source and target. Unpublished merge drafts aren't listed,
-  so without a published merge draft, each `createMergeDraft` creates a new
-  one.
-- **No direct merge.** To merge a draft, call `createMergeDraft` and then
-  `acceptMergeDraft`.
+  target. It returns `false` while the merge draft is behind either input,
+  or has open conflicts (RFC 0004), which it finds with RFC 0004's conflict
+  plugins. Since the target hasn't changed since the latest pull, step 1
+  adds nothing to the target that the merge draft doesn't show.
+- **Merging without conflicts.** To merge a draft, call `createMergeDraft`.
+  When `watchConflicts` (RFC 0004) reports no conflicts, a host can call
+  `acceptMergeDraft` straight away, so the person never sees the merge
+  draft. When it reports conflicts, the host asks before it keeps the merge
+  draft, and deletes it if the person cancels.
+- **No drafts of merge drafts.** `createDraft` returns `null` when
+  `draftedFrom` is a merge draft.
 - **Main as an input.** Either input can be main. A merge draft from main
   into a draft brings main's changes into the draft.
 - **Making a draft main.** To make a draft main, merge it into main. If the
   draft already has all of main's changes (merge main into it first), main's
   documents end up the same as the draft's. `DraftIndex.main` doesn't
   change.
-- **Listing.** `DraftList.mergeDrafts` lists the published merge drafts,
-  plus the checked-out merge draft if it's unpublished.
 
 ### Deleting
 
@@ -366,9 +420,6 @@ index. Main can't be deleted: `deleteDraft` returns `false` for it.
   are.
 - **Checked-out draft.** If the deleted draft was checked out, `deleteDraft`
   checks out main, or the merge draft's source if a merge draft was deleted.
-- **Unpublished merge drafts.** An unpublished merge draft isn't listed, so
-  deleting it removes nothing. If it's checked out, `deleteDraft` checks out
-  its source.
 - **Removed elsewhere.** When another client removes the checked-out draft
   or merge draft from the index, the draft repo checks out main, or the
   merge draft's source.
@@ -378,9 +429,32 @@ index. Main can't be deleted: `deleteDraft` returns `false` for it.
 - A helper with an invalid argument, such as a `createDraft` whose
   `draftedFrom` isn't a listed draft, returns `null` or `false` without
   writing anything.
-- `checkout`, `deleteDraft`, `publishMergeDraft` and `acceptMergeDraft`
-  accept an unpublished merge draft as well as a listed draft or merge
-  draft.
+- `watchMergeDraft`, `pullMergeDraft`, `repoForMergeInput` and
+  `acceptMergeDraft` treat a draft that isn't a merge draft as an invalid
+  argument. `repoForMergeInput` then returns a repo that finds nothing.
+
+## Alternatives considered
+
+**A merge draft that follows its inputs.** The merge draft would always show
+the inputs' current versions merged, with no pulls. Its history couldn't say
+what an edit was made against, because the merge underneath keeps moving.
+New changes to an input would also show up while someone is resolving
+conflicts. Fixed pulls make each change to the inputs a visible step.
+
+**Resolve conflicts in the source.** Like fixing a branch in Git, the merge
+would be a preview that stores nothing, and resolutions would be edits to
+the source. In Automerge the source can only resolve a conflict once it has
+the target's change, so resolving would merge the target into the source.
+After that the conflicts can't be found from the documents alone, so a
+record of the merge would be stored on the source anyway. Cancelling would
+need a way to reset a draft, and with main as the source, resolutions would
+be edits to main.
+
+**Unpublished merge drafts.** Merge drafts were created unlisted, as
+previews, and published to share them. A merge draft now writes history
+from its first pull, so an unlisted one would be stored but impossible to
+find. A host that wants a preview creates a merge draft and deletes it if
+it's not kept.
 
 ## Implementation
 

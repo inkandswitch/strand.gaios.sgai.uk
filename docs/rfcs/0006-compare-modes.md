@@ -145,7 +145,7 @@ The panel uses the first of these that is offered:
 
 - **Laid-out mode:** the panel puts A's view in slot A and B's view in slot
   B, and calls `compose`. B's view is inside a draft provider checked out
-  on B (RFC 0005). Both views are told the mode, so each can mark the
+  on B and compared with A (RFC 0005). Both views are told the mode, so each can mark the
   differences in its own document.
 - **Drawn mode:** the panel shows only A's view, and tells it the mode. The
   view opens B's version itself (RFC 0005) and draws both.

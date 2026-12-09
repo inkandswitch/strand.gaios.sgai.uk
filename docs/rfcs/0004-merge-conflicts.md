@@ -6,9 +6,10 @@ This RFC adds the `patchwork:merge-conflicts` plugin type and the
 `watchConflicts` helper. A package registers a `patchwork:merge-conflicts`
 plugin for a datatype to report the places where a merge of two versions
 probably isn't what either side meant. `watchConflicts` runs these plugins
-for each of the collection's documents in a merge draft (RFC 0002) and works
-out whether each conflict is resolved. `acceptMergeDraft` refuses while any
-conflict is open. Nothing about conflicts is stored.
+for each of the collection's documents in a merge draft (RFC 0002), on the
+inputs as of the merge draft's latest pull, and works out whether each
+conflict is resolved. `acceptMergeDraft` refuses while any conflict is open.
+Nothing about conflicts is stored.
 
 ## Motivation
 
@@ -28,7 +29,8 @@ decide. A text file needs a line-based check. A JSON document might need a
 check for concurrent writes to one key. Other datatypes need none.
 
 A merge draft must also show which conflicts are resolved, and how, to
-anyone who opens it, including after either input changes again.
+anyone who opens it, including after new changes from either input are
+pulled in.
 
 ## Terms
 
@@ -36,7 +38,7 @@ anyone who opens it, including after either input changes again.
 |---|---|
 | conflict | A place where a plugin reports that the source's and target's changes don't fit together. |
 | place | Where a conflict is: a path into the document, and in a text, a range between two Automerge cursors. |
-| open | A conflict that no edit in the merge draft has resolved. |
+| open | A conflict that no edit in the merge draft has resolved since the input changes at its place were pulled. |
 | resolve | Edit a conflict's place in the merge draft. Taking a side writes that side's value at the place. |
 
 ## Interface
@@ -51,9 +53,9 @@ type MergeConflictsDescription = PluginDescription & {
 
 // What the plugin loads.
 type FindConflicts = (versions: {
-  source: Automerge.Doc<unknown>
-  target: Automerge.Doc<unknown>
-  auto: Automerge.Doc<unknown>   // source and target merged by Automerge, without the merge draft's edits
+  source: Automerge.Doc<unknown>  // the source as of the merge draft's latest pull
+  target: Automerge.Doc<unknown>  // the target as of the merge draft's latest pull
+  auto: Automerge.Doc<unknown>    // source and target merged by Automerge, without the merge draft's edits
 }) => Conflict[]
 
 type Conflict = {
@@ -105,14 +107,17 @@ type ConflictState = "open" | "source" | "target" | "both" | "edited"
 
 ### Which documents are checked
 
-- `watchConflicts` only checks documents whose heads differ between the
-  source and the target, and whose datatype has a plugin.
+- `watchConflicts` reads the inputs with `repoForMergeInput` (RFC 0002),
+  at the heads of the latest pull. Changes to an input that haven't been
+  pulled don't change the conflicts.
+- It only checks documents whose heads differ between the source and the
+  target, and whose datatype has a plugin.
 - A document whose datatype has no plugin merges as Automerge merges it, and
   reports nothing. This includes Automerge's own conflicts, concurrent
   writes to one key, where one value wins.
-- It works for any merge draft, checked out or not, published or not.
-- It calls `onChange` again 150 ms after the source, the target or the
-  merge draft changes.
+- It works for any merge draft, checked out or not.
+- It calls `onChange` again 150 ms after the merge draft changes. A pull
+  is a change to the merge draft.
 - Calls on the same draft repo for the same merge draft share one
   computation.
 
@@ -130,22 +135,23 @@ datatype:
 | Yes | Any other value | `edited` |
 
 - **Edits in the merge draft** are the changes that the merge draft's
-  version has and the source and target don't. They are the complete record of resolutions, so
-  nothing else is stored.
+  version has and the source and target, as pulled, don't. They are the
+  complete record of resolutions, so nothing else is stored.
 - **Touches** is read from `Automerge.diff`: a patch at the path, or inside
   the text between the cursors.
 - **After** means the merge draft's edit has the input's change in its
-  history. If either side changes the place again after it was resolved, the
-  conflict is open again.
+  history. If a pull brings in a change from either side that touches the
+  place again after it was resolved, the conflict is open again.
 - **Taking a side** means writing that side's value at the place in the
   merge draft, even if Automerge's merge already shows that value.
 
 ### Accepting
 
 - `acceptMergeDraft` finds conflicts the same way as `watchConflicts`, and
-  returns `false` while any conflict is open.
-- `publishMergeDraft` works with open conflicts, so someone else can
-  resolve them.
+  returns `false` while any conflict is open, or while the merge draft is
+  behind either input (RFC 0002).
+- A merge draft can keep open conflicts for as long as needed. It's listed
+  like any draft, so someone else can resolve them.
 
 ### What a view does
 
